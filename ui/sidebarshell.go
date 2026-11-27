@@ -51,13 +51,15 @@ const (
 	peekRadius core.Points = 12
 	peekDwell              = 150 * time.Millisecond
 	peekLinger             = 300 * time.Millisecond
-	peekIn                 = 260 * time.Millisecond
-	peekOut                = 180 * time.Millisecond
+	peekIn                 = 300 * time.Millisecond
+	peekOut                = 200 * time.Millisecond
 )
 
+// The card decelerates in and accelerates out on quadratic curves, which
+// keep its first and last frames' steps close to its others'.
 var (
-	peekInCurve  = core.Curve{X1: 0.22, Y1: 1, X2: 0.36, Y2: 1}
-	peekOutCurve = core.Curve{X1: 0.4, Y1: 0, X2: 1, Y2: 1}
+	peekInCurve  = core.Curve{X1: 0.25, Y1: 0.46, X2: 0.45, Y2: 0.94}
+	peekOutCurve = core.Curve{X1: 0.55, Y1: 0.085, X2: 0.68, Y2: 0.53}
 )
 
 // SidebarShell is a window of a sidebar beside the content, each under a
@@ -580,11 +582,17 @@ func (p *sidebarPeek) card() core.Style {
 	return core.Style{Position: core.Absolute, Left: in, Top: in, Bottom: in, Width: core.Pt(p.width()),
 		Background: bg, CornerRadius: peekRadius * core.Points(k), Overflow: core.Hidden,
 		Shadows: []core.BoxShadow{
-			core.Ring(1, Alpha(colors.Line(), k)),
+			core.Ring(1, fade(colors.Line(), k)),
 			{Offset: core.Point{Y: 2}, Blur: 6, Color: Black(0.06 * k)},
 			{Offset: core.Point{Y: 12}, Blur: 40, Color: Black(0.16 * k)},
 		},
 		Animated: &core.AnimatedStyle{TranslateX: p.slide}}
+}
+
+// fade is c with its opacity scaled by k.
+func fade(c core.Color, k float32) core.Color {
+	_, _, _, a := c.Components()
+	return Alpha(c, float32(a)*k)
 }
 
 // moveOn starts sending the card back as the pointer moves on to the
