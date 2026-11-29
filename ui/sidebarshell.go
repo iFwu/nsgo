@@ -92,14 +92,8 @@ type SidebarShell struct {
 	Header         []core.Node
 	Actions        []core.Node
 	Content        []core.Node
-	// HeaderTransparent lays the content out under the content's header,
-	// which draws no background and stays above it, so what scrolls under
-	// it shows through, as a NavPage's content does under a transparent
-	// system header. The content keeps clear of the header by the top
-	// inset (core.Insets) it is given.
-	HeaderTransparent bool
-	Open              func() bool
-	OnOpenChange      func(open bool)
+	Open           func() bool
+	OnOpenChange   func(open bool)
 	// ToggleLabel names the toggle, which shows while OnOpenChange is set.
 	ToggleLabel string
 	// Peek floats the closed sidebar over the content while it returns
@@ -267,22 +261,15 @@ func (s SidebarShell) Render(cx *core.Scope) core.Node {
 	head := []core.Node{core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8,
 		FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Height: core.Pct(100), Overflow: core.Hidden}, Children: s.Header}}
 	headerFill := colors.Background
-	if inset || s.HeaderTransparent {
+	if inset {
 		headerFill = func() core.Color { return 0 }
 	}
-	header := shellHeader(cx, "content-header", func() core.Points {
-		// The title slides with the content until it meets the toggle,
-		// where it stays.
-		return max(reserve()-(2*margin()+width()*reveal()), 0)
-	}, true, headerFill, append(append(head, s.Actions...), s.rightToggle()...))
-	body := core.View{Style: FillRest, Children: s.Content}
-	if s.HeaderTransparent {
-		header = core.View{Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Right: core.Pt(0), Left: core.Pt(0), ZIndex: 1},
-			Children: []core.Node{header}}
-		body = underHeader(body)
-	}
 	var content core.Node = core.View{TestID: "content", Style: FillRest.Merge(core.Style{Overflow: core.Hidden}), StyleFunc: Filled(colors.Background), OnMouseEnter: peek.onContent, Children: []core.Node{
-		header,
+		shellHeader(cx, "content-header", func() core.Points {
+			// The title slides with the content until it meets the toggle,
+			// where it stays.
+			return max(reserve()-(2*margin()+width()*reveal()), 0)
+		}, true, headerFill, append(append(head, s.Actions...), s.rightToggle()...)),
 		// The content keeps clear of the right inset unless the right panel is open there, and of the left while the sidebar is closed.
 		clearOfSides(FillRest, func() core.EnvEdges {
 			var e core.EnvEdges
@@ -293,7 +280,7 @@ func (s SidebarShell) Render(cx *core.Scope) core.Node {
 				e.Left = core.EnvSafeArea
 			}
 			return e
-		}, body),
+		}, core.View{Style: FillRest, Children: s.Content}),
 		rightHandle,
 	}}
 	if inset {
@@ -369,20 +356,6 @@ func clearOfSides(style core.Style, edges func() core.EnvEdges, inner core.View)
 		core.ProvideInsets(cx, func() core.Edges {
 			in := outer()
 			in.Left, in.Right = 0, 0
-			return in
-		})
-		return inner
-	})}}
-}
-
-// underHeader is inner under a transparent header, given the header's
-// height as the top inset it keeps clear of.
-func underHeader(inner core.View) core.View {
-	return core.View{Style: FillRest, Children: []core.Node{core.Func(func(cx *core.Scope) core.Node {
-		outer := core.InsetsFunc(cx)
-		core.ProvideInsets(cx, func() core.Edges {
-			in := outer()
-			in.Top += ShellHeaderHeight(cx)
 			return in
 		})
 		return inner
