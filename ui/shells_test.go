@@ -142,6 +142,41 @@ func TestSidebarShell(t *testing.T) {
 	}
 }
 
+// TestSidebarShellHeaderTransparent lays the content out from the window's top under a header that draws no
+// background, gives it the header's height as its top inset, and keeps the header's presses where content lies under
+// it.
+func TestSidebarShellHeaderTransparent(t *testing.T) {
+	var top core.Points
+	var composed, under int
+	app, _ := shell(t, windowEnv, func(cx *core.Scope) core.Node {
+		return SidebarShell{TestID: "shell", HeaderTransparent: true,
+			Header:  []core.Node{core.Text{Content: "Inbox", TestID: "title"}},
+			Actions: []core.Node{Button{Text: "Compose", OnPress: func() { composed++ }}},
+			Content: []core.Node{core.Func(func(cx *core.Scope) core.Node {
+				return core.View{TestID: "page", Style: FillRest,
+					StyleFunc: func() core.Style { top = core.Insets(cx).Top; return core.Style{} },
+					Children: []core.Node{core.View{TestID: "under", Role: core.RoleButton, Label: "Under", OnPress: func(core.PressEvent) { under++ },
+						Style: core.Style{Height: core.Pt(HeaderHeight * 2)}}}}
+			})}}
+	})
+	if got := y(app, "shell", app.Find("page")); got != 0 {
+		t.Fatalf("content at %v, want at the window's top, under the header", got)
+	}
+	if got := y(app, "shell", app.Find("content-header")); got != 0 {
+		t.Fatalf("header at %v, want at the window's top", got)
+	}
+	if top != HeaderHeight {
+		t.Fatalf("content's top inset = %v, want the header's height %v", top, HeaderHeight)
+	}
+	if got := app.Find("content-header").Style.Background; got != 0 {
+		t.Fatalf("header background = %x, want none", got)
+	}
+	app.Press("role:button Compose")
+	if composed != 1 || under != 0 {
+		t.Fatalf("a press on the header's action reached it %d times and the content under it %d times, want the action once", composed, under)
+	}
+}
+
 // TestSidebarShellSafeArea keeps the shell's sidebar, footer, headers and content clear of the window's side safe area, open and closed, on both sides or one, while the panes run to the window's edges, and leaves none of it to their content: a NavHeader in the content pads by its own 12 points alone, and content padded by EnvSafeArea is not padded twice.
 func TestSidebarShellSafeArea(t *testing.T) {
 	for _, safe := range []core.Edges{{Left: 62, Right: 62}, {Right: 84}, {Left: 84}} {
