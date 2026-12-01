@@ -304,6 +304,8 @@ const (
 	EventMiniProgramSignIn
 	// EventMediaCommand carries a MediaCommand in Data for publication Count. It has no EventMask bit.
 	EventMediaCommand
+	// EventTextCommand carries a platform text-editing command name (such as a Cocoa NSResponder selector like "moveToBeginningOfParagraph:" or "deleteToEndOfParagraph:") in Text for input ID whose InputConfig.ReportTextCommands is set. It has no EventMask bit.
+	EventTextCommand
 )
 
 // SharedItem is text or a file copied from an incoming share.
