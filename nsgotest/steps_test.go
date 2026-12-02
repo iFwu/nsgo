@@ -697,6 +697,42 @@ func TestSelectableAreaClipboardAndFormats(t *testing.T) {
 	}
 }
 
+// SelectionBounds reports the tight glyph box of the selected range rather than the whole text frame.
+func TestSelectableAreaSelectionBounds(t *testing.T) {
+	var sel core.TextSelection
+	app := Start(t, func(cx *core.Scope) core.Node {
+		return core.View{
+			TestID:          "area",
+			Selectable:      true,
+			OnTextSelection: func(s core.TextSelection) { sel = s },
+			Style:           core.Style{Width: core.Pt(400)},
+			Children: []core.Node{
+				core.Text{
+					Content: "Prefix words followed by target phrase and trailing words",
+					Style:   core.Style{Width: core.Pt(400)},
+				},
+			},
+		}
+	})
+	app.SelectTextRange("id:area", "text:Prefix words followed by target phrase and trailing words", 25, "text:Prefix words followed by target phrase and trailing words", 38)
+	if sel.Text != "target phrase" {
+		t.Fatalf("sel.Text = %q, want %q", sel.Text, "target phrase")
+	}
+	if sel.SelectionBounds.Size.Width <= 0 || sel.SelectionBounds.Size.Height <= 0 {
+		t.Fatalf("SelectionBounds = %+v, want non-empty tight box", sel.SelectionBounds)
+	}
+	if sel.SelectionBounds.Origin.X <= sel.Bounds.Origin.X {
+		t.Errorf("SelectionBounds.Origin.X = %v, want > Bounds.Origin.X (%v)", sel.SelectionBounds.Origin.X, sel.Bounds.Origin.X)
+	}
+	if sel.SelectionBounds.Size.Width >= sel.Bounds.Size.Width {
+		t.Errorf("SelectionBounds.Size.Width = %v, want < full text Bounds.Size.Width (%v)", sel.SelectionBounds.Size.Width, sel.Bounds.Size.Width)
+	}
+	app.Key("Escape")
+	if sel.SelectionBounds != (core.Bounds{}) {
+		t.Errorf("cleared SelectionBounds = %+v, want zero", sel.SelectionBounds)
+	}
+}
+
 // An app looks up what the user selected in the system's dictionary, at the selection's box in the surface; a platform without the panel shows none.
 func TestLookUpTheSelection(t *testing.T) {
 	for _, can := range []bool{true, false} {

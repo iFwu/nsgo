@@ -3028,13 +3028,15 @@ func (t *Tree) Dispatch(ev driver.Event) {
 				}
 			}
 			md, htmlOut := t.formatTextSelection(n, ev.Text, ev.Ranges)
+			selBounds := t.selectionRangeBounds(n, ev.Ranges)
 			t.within(n.owner, func() {
 				h.textSelection(TextSelection{
-					Text:     ev.Text,
-					Markdown: md,
-					HTML:     htmlOut,
-					Bounds:   Bounds{Origin: ev.Point, Size: ev.Size},
-					Ranges:   ranges,
+					Text:            ev.Text,
+					Markdown:        md,
+					HTML:            htmlOut,
+					Bounds:          Bounds{Origin: ev.Point, Size: ev.Size},
+					SelectionBounds: selBounds,
+					Ranges:          ranges,
 				})
 			})
 		}
