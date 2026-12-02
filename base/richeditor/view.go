@@ -229,6 +229,7 @@ type rv struct {
 	focused              *core.Signal[bool]
 	composing, sink      *core.Signal[string]
 	typed                string
+	flushing             bool
 	compID               int
 	content, vs, sinkRef *core.Ref
 	viewport             *core.Signal[core.Size]
@@ -422,6 +423,9 @@ func (v *rv) sync(st *State) {
 func (v *rv) changed(st *State, trs []*Transaction) {
 	if !v.killing {
 		v.s.killAppend = false
+	}
+	if !v.flushing && st.Doc != v.lastDoc {
+		v.clearSink()
 	}
 	v.cx.Batch(func() {
 		v.sync(st)
