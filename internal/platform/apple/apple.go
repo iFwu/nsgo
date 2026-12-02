@@ -126,6 +126,7 @@ func init() {
 	arrayCallBacks = symbol(cf, "kCFTypeArrayCallBacks")
 	purego.RegisterLibFunc(&cgColorCreateSRGB, cg, "CGColorCreateSRGB")
 	loadText(cf, cg)
+	loadWord(cf)
 	loadSystem()
 	loadImage(cf, cg)
 	loadCanvas(cg)
