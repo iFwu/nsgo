@@ -206,6 +206,7 @@ type view struct {
 	selColor         driver.Color
 	selStart, selEnd int // UTF-16
 	area             bool
+	selActions       []driver.SelectionAction
 }
 
 type surface struct {
@@ -613,6 +614,7 @@ func loadAppKit() {
 		}},
 		objc.MethodDef{Cmd: sel("copy:"), Fn: surfaceCopy},
 		objc.MethodDef{Cmd: sel("selectAll:"), Fn: surfaceSelectAll},
+		objc.MethodDef{Cmd: sel("nsgoSelectionAction:"), Fn: surfaceSelectionAction},
 		objc.MethodDef{Cmd: sel("validateMenuItem:"), Fn: surfaceValidateMenuItem},
 		objc.MethodDef{Cmd: sel("validRequestorForSendType:returnType:"), Fn: surfaceValidRequestor},
 		objc.MethodDef{Cmd: sel("writeSelectionToPasteboard:types:"), Fn: surfaceWriteSelection},
@@ -2774,6 +2776,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 			v.setProps(it.ViewProps)
 			p := it.ViewProps
 			v.windowDrag, v.activation, v.area, v.selectable = p.WindowDrag, p.PanActivation, p.SelectionArea, p.Selectable
+			v.selActions = p.SelectionActionList()
 			v.disabled = p.Disabled
 			if v.disabled && s.dragTarget == v {
 				s.enter(nil)
