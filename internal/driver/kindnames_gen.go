@@ -260,6 +260,7 @@ var eventKindNames = map[EventKind]string{
 	EventMiniProgramSignIn:     "EventMiniProgramSignIn",
 	EventMediaCommand:          "EventMediaCommand",
 	EventTextCommand:           "EventTextCommand",
+	EventSelectionAction:       "EventSelectionAction",
 }
 
 // String returns the kind's name, as a log or an event prints it.
