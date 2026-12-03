@@ -14,6 +14,8 @@ type TextSelection struct {
 	Bounds Bounds
 	// SelectionBounds is the tight bounding box of the selected character ranges, in the view, computed from each selected text's RangeRects; zero without laid-out ranges.
 	SelectionBounds Bounds
+	// FocusBounds is the zero-width, line-high caret rectangle at the selection's active focus endpoint (where the drag or gesture ended), in the view; zero without laid-out ranges.
+	FocusBounds Bounds
 	// Ranges is what each text of the view has selected, in the view's document order: the UTF-16 offsets of each one's content it holds, with the text's Ref to tell texts of the same content apart. It is nil on a platform that does not report it; Text and Bounds alone then say only what a copy and a menu do.
 	Ranges []SelectedText
 }
@@ -27,12 +29,12 @@ type SelectedText struct {
 	Start, End int
 }
 
-func (t *Tree) selectionRangeBounds(area *node, ranges []driver.SelectedRange) Bounds {
+func (t *Tree) selectionRangeBounds(area *node, ranges []driver.SelectedRange, reversed bool) (Bounds, Bounds) {
 	if area == nil || len(ranges) == 0 {
-		return Bounds{}
+		return Bounds{}, Bounds{}
 	}
 	areaBounds := t.surfaceBounds(area)
-	var out Bounds
+	var out, firstBox, lastBox Bounds
 	hasBox := false
 	for _, r := range ranges {
 		if r.End <= r.Start {
@@ -59,9 +61,12 @@ func (t *Tree) selectionRangeBounds(area *node, ranges []driver.SelectedRange) B
 			}
 			if !hasBox {
 				out = shifted
+				firstBox = shifted
+				lastBox = shifted
 				hasBox = true
 				continue
 			}
+			lastBox = shifted
 			x0 := min(out.Origin.X, shifted.Origin.X)
 			y0 := min(out.Origin.Y, shifted.Origin.Y)
 			x1 := max(out.Origin.X+out.Size.Width, shifted.Origin.X+shifted.Size.Width)
@@ -69,7 +74,20 @@ func (t *Tree) selectionRangeBounds(area *node, ranges []driver.SelectedRange) B
 			out = Bounds{Origin: Point{X: x0, Y: y0}, Size: Size{Width: x1 - x0, Height: y1 - y0}}
 		}
 	}
-	return out
+	if !hasBox {
+		return Bounds{}, Bounds{}
+	}
+	focus := Bounds{
+		Origin: Point{X: lastBox.Origin.X + lastBox.Size.Width, Y: lastBox.Origin.Y},
+		Size:   Size{Height: lastBox.Size.Height},
+	}
+	if reversed {
+		focus = Bounds{
+			Origin: Point{X: firstBox.Origin.X, Y: firstBox.Origin.Y},
+			Size:   Size{Height: firstBox.Size.Height},
+		}
+	}
+	return out, focus
 }
 
 // SelectionBlockKind identifies the semantic block role of a View or Text when serializing a TextSelection to Markdown and HTML; base/textview sets it on the blocks it renders.

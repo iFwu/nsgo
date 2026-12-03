@@ -727,9 +727,20 @@ func TestSelectableAreaSelectionBounds(t *testing.T) {
 	if sel.SelectionBounds.Size.Width >= sel.Bounds.Size.Width {
 		t.Errorf("SelectionBounds.Size.Width = %v, want < full text Bounds.Size.Width (%v)", sel.SelectionBounds.Size.Width, sel.Bounds.Size.Width)
 	}
+	if sel.FocusBounds.Size.Width != 0 || sel.FocusBounds.Size.Height <= 0 {
+		t.Fatalf("forward FocusBounds = %+v, want zero-width line-high caret", sel.FocusBounds)
+	}
+	if wantX := sel.SelectionBounds.Origin.X + sel.SelectionBounds.Size.Width; sel.FocusBounds.Origin.X != wantX {
+		t.Errorf("forward FocusBounds.Origin.X = %v, want selection right edge %v", sel.FocusBounds.Origin.X, wantX)
+	}
+	// Reverse selection places FocusBounds on the left (focus) end.
+	app.SelectTextRange("id:area", "text:Prefix words followed by target phrase and trailing words", 38, "text:Prefix words followed by target phrase and trailing words", 25)
+	if sel.FocusBounds.Origin.X != sel.SelectionBounds.Origin.X {
+		t.Errorf("reverse FocusBounds.Origin.X = %v, want selection left edge %v", sel.FocusBounds.Origin.X, sel.SelectionBounds.Origin.X)
+	}
 	app.Key("Escape")
-	if sel.SelectionBounds != (core.Bounds{}) {
-		t.Errorf("cleared SelectionBounds = %+v, want zero", sel.SelectionBounds)
+	if sel.SelectionBounds != (core.Bounds{}) || sel.FocusBounds != (core.Bounds{}) {
+		t.Errorf("cleared bounds = (%+v, %+v), want zero", sel.SelectionBounds, sel.FocusBounds)
 	}
 }
 
