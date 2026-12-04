@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"slices"
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -228,8 +229,7 @@ func NextWordWith(text string, offset int, dir int, eachToken func(segment strin
 	if offset <= 0 {
 		return 0
 	}
-	for i := len(chunks) - 1; i >= 0; i-- {
-		c := chunks[i]
+	for _, c := range slices.Backward(chunks) {
 		if c.startU >= offset {
 			continue
 		}
