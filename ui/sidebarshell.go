@@ -221,7 +221,9 @@ func (s SidebarShell) Render(cx *core.Scope) core.Node {
 	peek := newSidebarPeek(cx, s, open, reveal, width)
 	sidebar := []core.Node{
 		// A card keeps its header level with the window controls.
-		core.View{StyleFunc: func() core.Style { return core.Style{FlexShrink: 0, Margin: core.Edges{Top: -peek.inset()}} }, Children: []core.Node{
+		core.View{StyleFunc: func() core.Style {
+			return core.Style{FlexShrink: core.NoShrink, Margin: core.Edges{Top: -peek.inset()}}
+		}, Children: []core.Node{
 			shellHeader(cx, "sidebar-header", func() core.Points { return reserve() - margin() - peek.inset() }, false, func() core.Color { return 0 },
 				append([]core.Node{Spacer{}}, s.SidebarActions...)),
 		}},
