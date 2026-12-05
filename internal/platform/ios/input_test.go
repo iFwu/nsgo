@@ -408,7 +408,10 @@ func TestMaskedInputPasteAndToggle(t *testing.T) {
 		_, text, ok := ios.InputIsSecureForTest("secret")
 		return ok && text == ""
 	})
-	got, _, isSecure, _ = ios.InputPasteActionForTest("secret", "pasteAndMatchStyle:", "tok-match-style\n", true)
+	got, canPerform, isSecure, ok = ios.InputPasteActionForTest("secret", "pasteAndMatchStyle:", "tok-match-style\n", true)
+	if !ok || !canPerform {
+		t.Fatal("masked input did not offer pasteAndMatchStyle: with string on pasteboard")
+	}
 	if !isSecure {
 		t.Fatal("expected isSecureTextEntry to remain true")
 	}

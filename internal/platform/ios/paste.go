@@ -35,6 +35,10 @@ func pasteMethods() []objc.MethodDef {
 		if !insert {
 			return
 		}
+		if cmd == sel("pasteAndMatchStyle:") {
+			in.pasteText(pb, text, hasText)
+			return
+		}
 		if shouldPasteSelf(in.fs.Config) {
 			if in.pasteText(pb, text, hasText) {
 				return
@@ -66,12 +70,12 @@ func pasteMethods() []objc.MethodDef {
 			if in := inputOf(self); in != nil && in.fs.Config.Readonly && readonlyRefuses[action] {
 				return false
 			}
-			if in := inputOf(self); action == sel("paste:") && in != nil && !in.fs.Config.Readonly && !in.fs.Config.Disabled {
+			if in := inputOf(self); (action == sel("paste:") || action == sel("pasteAndMatchStyle:")) && in != nil && !in.fs.Config.Readonly && !in.fs.Config.Disabled {
 				if pb := generalPasteboard(); pb != 0 {
 					if objc.Send[bool](pb, sel("hasStrings")) {
 						return true
 					}
-					if in.fs.Events.Has(driver.EventPaste) && (objc.Send[bool](pb, sel("hasImages")) || objc.Send[bool](pb, sel("hasURLs"))) {
+					if action == sel("paste:") && in.fs.Events.Has(driver.EventPaste) && (objc.Send[bool](pb, sel("hasImages")) || objc.Send[bool](pb, sel("hasURLs"))) {
 						return true // images and files too
 					}
 				}
