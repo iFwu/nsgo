@@ -32,6 +32,8 @@ type pressState struct {
 // methods, as the code Editor's.
 func (v *rv) sinkView() core.Node {
 	clear := core.RGBA(0xffffff, 0)
+	var frozenX, frozenY, frozenH core.Points
+	hasFrozen := false
 	return core.Input{Ref: v.sinkRef, Label: v.p.Label, AutoFocus: v.p.AutoFocus, Value: v.sink.Get, HideCaret: true,
 		PasteBehavior: core.PasteReport, SubmitBehavior: core.SubmitBehaviorSubmit,
 		ReadonlyFunc: func() bool { v.rev.Get(); return !v.s.Editable() },
@@ -68,11 +70,18 @@ func (v *rv) sinkView() core.Node {
 			}
 		},
 		StyleFunc: func() core.Style {
+			if v.composing.Get() != "" && hasFrozen {
+				return core.Style{Position: core.Absolute, Left: core.Pt(frozenX), Top: core.Pt(frozenY), Width: core.Pt(1), Height: core.Pt(frozenH),
+					Color: clear, Background: clear, SelectionColor: clear, Padding: core.Edges{}, BorderWidth: 0}
+			}
 			v.rev.Get()
 			v.geo.Get()
 			r, _ := v.CoordsAtPos(v.s.State().Selection.Head())
-			y := core.Points(r.Y) - v.scrollY.Get()
-			return core.Style{Position: core.Absolute, Left: core.Pt(core.Points(r.X)), Top: core.Pt(max(y, 0)), Width: core.Pt(1), Height: core.Pt(core.Points(max(r.Height, 1))),
+			y := max(core.Points(r.Y)-v.scrollY.Get(), 0)
+			h := core.Points(max(r.Height, 1))
+			frozenX, frozenY, frozenH = core.Points(r.X), y, h
+			hasFrozen = true
+			return core.Style{Position: core.Absolute, Left: core.Pt(frozenX), Top: core.Pt(frozenY), Width: core.Pt(1), Height: core.Pt(frozenH),
 				Color: clear, Background: clear, SelectionColor: clear, Padding: core.Edges{}, BorderWidth: 0}
 		}}
 }
