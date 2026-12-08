@@ -94,6 +94,12 @@ func Appearance(appearance core.Appearance) Option {
 	return func(o *options) { o.platform.Appearance = appearance }
 }
 
+// PerformanceMonitor shows the performance monitor over the app from
+// launch, as starting with --nsgo-fps does.
+func PerformanceMonitor() Option {
+	return func(o *options) { o.platform.Monitor = true }
+}
+
 // WindowSize sizes the main window's content, in points: 480 by 640 by
 // default. desktop.OpenWindow's windows take it where they set no size.
 func WindowSize(width, height core.Points) Option {
