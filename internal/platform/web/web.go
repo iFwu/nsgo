@@ -1171,6 +1171,7 @@ var verticalAligns = map[driver.VerticalAlign]string{
 	driver.VerticalAlignTextTop:    "text-top",
 	driver.VerticalAlignTextBottom: "text-bottom",
 	driver.VerticalAlignMiddle:     "middle",
+	driver.VerticalAlignCenter:     "middle",
 }
 
 // appendText appends the text from byte start to end to el, an empty inline block of its size in place of each attachment's character: the line holds it as core.TextAttachment.Extent says, its baseline its bottom less its Descent, and its view is drawn over it. A block carries what a copy takes in its place in data-copy.

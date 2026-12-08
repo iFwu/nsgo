@@ -182,6 +182,7 @@ func TestStyleKeysSetTheirFields(t *testing.T) {
 		`{animationIterationCount: "infinite"}`:       func(s core.Style) bool { return s.Animation.Iterations == 0 },
 		`{strokeWidth: 2, strokeDasharray: "1, 2 3"}`: func(s core.Style) bool { return s.StrokeWidth == 2 && len(s.StrokeDash) == 3 },
 		`{verticalAlign: "middle"}`:                   func(s core.Style) bool { return s.VerticalAlign == core.VerticalAlignMiddle },
+		`{verticalAlign: "center"}`:                   func(s core.Style) bool { return s.VerticalAlign == core.VerticalAlignCenter },
 		`{tintColor: "#000001"}`:                      func(s core.Style) bool { return s.TintColor == core.RGB(1) },
 		`{color: "#000001", fontSize: 12, fontFamily: "Mono", fontStyle: "italic"}`: func(s core.Style) bool {
 			return s.Color == core.RGB(1) && s.FontSize == 12 && s.FontFamily == "Mono" && s.FontStyle == core.FontStyleItalic

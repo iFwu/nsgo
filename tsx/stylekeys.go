@@ -457,7 +457,7 @@ func (r *runtime) styleKey(s *core.Style, key string, v js.Value) {
 	case "verticalAlign":
 		s.VerticalAlign = pick(r, key, v, map[string]core.VerticalAlign{"baseline": core.VerticalAlignBaseline,
 			"text-top": core.VerticalAlignTextTop, "text-bottom": core.VerticalAlignTextBottom,
-			"middle": core.VerticalAlignMiddle})
+			"middle": core.VerticalAlignMiddle, "center": core.VerticalAlignCenter})
 	case "tintColor":
 		s.TintColor = r.color(key, v)
 	case "objectPosition":
