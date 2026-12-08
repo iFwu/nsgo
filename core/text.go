@@ -300,8 +300,8 @@ func (a *approxText) singleLine(maxWidth Points) (approxLine, bool) {
 	}
 	s := a.t.Text
 	if s == "" {
-		lh := a.lineHeight()
-		return approxLine{ascent: lh, height: lh}, true
+		_, baseAscent, baseDescent := a.fontMetrics()
+		return approxLine{ascent: baseAscent, height: baseAscent + baseDescent}, true
 	}
 	if s[0] == ' ' || s[len(s)-1] == ' ' {
 		return approxLine{}, false
@@ -336,8 +336,8 @@ func (a *approxText) singleLine(maxWidth Points) (approxLine, bool) {
 	if !maxWidth.IsAuto() && cw > 0 && w > maxWidth+0.01 {
 		return approxLine{}, false
 	}
-	lh := a.lineHeight()
-	return approxLine{text: s, start: 0, end: len(s), width: w, ascent: lh, height: lh}, true
+	_, baseAscent, baseDescent := a.fontMetrics()
+	return approxLine{text: s, start: 0, end: len(s), width: w, ascent: baseAscent, height: baseAscent + baseDescent}, true
 }
 
 func (a *approxText) Measure(maxWidth Points) Size {
