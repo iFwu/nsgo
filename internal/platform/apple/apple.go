@@ -67,6 +67,7 @@ var (
 	keyCallBacks, valueCBs     uintptr
 	cfArrayCreate              func(alloc uintptr, values *uintptr, n int, cb uintptr) uintptr
 	arrayCallBacks             uintptr
+	contentsFormatRGBA8        uintptr
 )
 
 func load(path string) uintptr {
@@ -146,6 +147,9 @@ func init() {
 	loadSelectionLayer(cg)
 	qc := load("/System/Library/Frameworks/QuartzCore.framework/QuartzCore")
 	purego.RegisterLibFunc(&caCurrentMediaTime, qc, "CACurrentMediaTime")
+	if addr, err := purego.Dlsym(qc, "kCAContentsFormatRGBA8Uint"); err == nil && addr != 0 {
+		contentsFormatRGBA8 = **(**uintptr)(unsafe.Pointer(&addr))
+	}
 	libObjc := load("/usr/lib/libobjc.A.dylib")
 	purego.RegisterLibFunc(&msgSendFloat64, libObjc, "objc_msgSend")
 	purego.RegisterLibFunc(&msgSendSetFloat64, libObjc, "objc_msgSend")
