@@ -143,6 +143,7 @@ func init() {
 	loadAtlas(cf, cg)
 	loadCanvasLayer(cg)
 	loadBorders(cg)
+	loadSelectionLayer(cg)
 	qc := load("/System/Library/Frameworks/QuartzCore.framework/QuartzCore")
 	purego.RegisterLibFunc(&caCurrentMediaTime, qc, "CACurrentMediaTime")
 	libObjc := load("/usr/lib/libobjc.A.dylib")

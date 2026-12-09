@@ -46,8 +46,10 @@ type view struct {
 	native  objc.ID
 	layer   objc.ID // cached backing layer of native
 	events  driver.EventMask
-	// contentLayer draws a text's or a canvas's content.
-	contentLayer objc.ID
+	// contentLayer draws a text's or a canvas's content;
+	// selectionLayer highlights selected text ranges behind contentLayer.
+	contentLayer   objc.ID
+	selectionLayer objc.ID
 	// laidFrame is the frame contentLayer was last given, and needFrame
 	// the frame its content last needed (contentFrame), which a text's
 	// may be smaller than.
@@ -1764,7 +1766,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 			v.selActions = p.SelectionActionList()
 			if v.selColor != p.SelectionColor {
 				v.selColor = p.SelectionColor
-				v.redraw()
+				v.updateSelectionLayer()
 			}
 			v.setSelectable()
 			if v.kind == driver.KindText && v.selectable == driver.SelectableOn {
@@ -1794,6 +1796,9 @@ func (s *surface) apply(b *driver.MountBatch) {
 			}
 			v.spans = it.Text.Spans
 			v.textChanged(it.Text.Text)
+			if v.selEnd > v.selStart || v.selectionLayer != 0 {
+				v.updateSelectionLayer()
+			}
 			v.redraw()
 		case driver.ItemInput:
 			v.configure(it.Input())

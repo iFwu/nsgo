@@ -322,7 +322,7 @@ func (v *view) setSelected(start, end int) {
 	}
 	if v.selStart != start || v.selEnd != end {
 		v.selStart, v.selEnd = start, end
-		v.redraw()
+		v.updateSelectionLayer()
 	}
 }
 
@@ -832,10 +832,11 @@ func controllerSelectionAction(self objc.ID, _ objc.SEL, sender objc.ID) {
 	}
 }
 
-// drawSelection fills the highlight behind a text's glyphs: its
-// SelectionColor, else the tint at 20%.
-func (v *view) drawSelection(ctx uintptr) {
-	if v.selEnd <= v.selStart {
+// updateSelectionLayer keeps v's selection highlight CAShapeLayer in sync
+// with its selected range without dirtying its text contentLayer.
+func (v *view) updateSelectionLayer() {
+	if v.selEnd <= v.selStart || v.layout == nil {
+		apple.DropSelectionLayer(&v.selectionLayer)
 		return
 	}
 	var color uintptr
@@ -846,5 +847,6 @@ func (v *view) drawSelection(ctx uintptr) {
 		tint := v.native.Send(sel("tintColor")).Send(sel("colorWithAlphaComponent:"), 0.2)
 		color = objc.Send[uintptr](tint, sel("CGColor"))
 	}
-	apple.FillRects(ctx, v.layout.SelectionRects(v.selStart, v.selEnd, boxRect(v.box)), color)
+	rects := v.layout.SelectionRects(v.selStart, v.selEnd, boxRect(v.box))
+	apple.UpdateSelectionLayer(&v.selectionLayer, v.attachContentLayer, contentActions, selectionZ, v.contentScale(), rects, color)
 }

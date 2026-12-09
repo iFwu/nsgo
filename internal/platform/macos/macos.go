@@ -127,8 +127,10 @@ type view struct {
 	inset driver.Bounds
 
 	// contentLayer is what a text or canvas draws into (content.go);
+	// selectionLayer highlights selected text ranges behind contentLayer;
 	// stale says its content changed while it could not be seen.
-	contentLayer objc.ID
+	contentLayer   objc.ID
+	selectionLayer objc.ID
 	// laidFrame is the frame contentLayer was last given, and needFrame
 	// the frame its content last needed (contentFrame), which a text's
 	// may be smaller than.
@@ -1480,9 +1482,13 @@ func (s *surface) refresh() {
 			return
 		}
 		rescale := env.PixelRatio != s.env.PixelRatio
+		darkChanged := env.Dark != s.env.Dark
 		redock := s.dock.Edge != driver.WindowPlaceDefault && !slices.Equal(env.Displays, s.env.Displays)
 		s.env = env
 		s.engine.SetEnvironment(env)
+		if darkChanged && s.selecting != nil {
+			s.selecting.recolor()
+		}
 		if rescale {
 			s.rescale()
 		}
@@ -2817,7 +2823,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 			s.repick = true
 			if v.selColor != p.SelectionColor {
 				v.selColor = p.SelectionColor
-				v.redraw()
+				v.updateSelectionLayer()
 			}
 		case driver.ItemEvents:
 			v.setEvents(it.Events)
@@ -2840,6 +2846,9 @@ func (s *surface) apply(b *driver.MountBatch) {
 			}
 			v.spans = it.Text.Spans
 			v.textChanged(it.Text.Text)
+			if v.selEnd > v.selStart || v.selectionLayer != 0 {
+				v.updateSelectionLayer()
+			}
 			v.redraw()
 		case driver.ItemInput:
 			v.configure(it.Input())

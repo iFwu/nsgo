@@ -32,8 +32,12 @@ var (
 	selSetZPosition            = sel("setZPosition:")
 )
 
-// contentZ puts a content layer below the view's other sublayers.
-const contentZ = -1
+// contentZ puts a content layer below the view's other sublayers;
+// selectionZ places text selection highlights below glyphs and above backgrounds.
+const (
+	contentZ   = -1
+	selectionZ = -2
+)
 
 func registerContent() {
 	drawer := register("NsgoContentDrawer", apple.Class("NSObject"), nil, []objc.MethodDef{{
@@ -44,7 +48,7 @@ func registerContent() {
 	null := objc.ID(apple.Class("NSNull")).Send(sel("null"))
 	dict := objc.ID(apple.Class("NSMutableDictionary")).Send(selNew)
 	for _, k := range []string{"contents", "bounds", "position", "frame", "hidden", "contentsScale",
-		"onOrderIn", "onOrderOut", "sublayers"} {
+		"onOrderIn", "onOrderOut", "sublayers", "path", "fillColor"} {
 		dict.Send(sel("setObject:forKey:"), null, apple.NSString(k))
 	}
 	contentActions = dict
@@ -73,7 +77,6 @@ func drawContent(_ objc.ID, _ objc.SEL, layer objc.ID, ctx uintptr) {
 		}
 		box := v.box
 		v.layout.DrawBackgrounds(ctx, apple.Rect(float64(box.Origin.X), float64(box.Origin.Y), 0, 0))
-		v.drawSelection(ctx)
 		v.layout.Draw(ctx, h, apple.Rect(float64(box.Origin.X), float64(box.Origin.Y),
 			float64(box.Size.Width), float64(box.Size.Height)), baseUp)
 		if v.animated.Has(driver.PropTextColor) {
@@ -171,8 +174,9 @@ func (v *view) contentFrame() apple.CGRect {
 	return v.layout.ContentFrame(w, h, apple.Rect(float64(b.Origin.X), float64(b.Origin.Y), float64(b.Size.Width), float64(b.Size.Height)))
 }
 
-// forgetContent drops v's content layer, which goes with its view.
+// forgetContent drops v's content and selection layers, which go with its view.
 func (v *view) forgetContent() {
+	apple.DropSelectionLayer(&v.selectionLayer)
 	if v.contentLayer != 0 {
 		delete(drawers, v.contentLayer)
 		v.contentLayer = 0

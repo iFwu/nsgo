@@ -365,3 +365,66 @@ func TestRefreshSelectionSkipsUnchangedRedraw(t *testing.T) {
 		}
 	})
 }
+
+func TestSelectionUpdatesShapeLayerWithoutRedrawingContent(t *testing.T) {
+	onMain(func() {
+		pool := objc.ID(apple.Class("NSAutoreleasePool")).Send(selNew)
+		defer pool.Send(sel("drain"))
+
+		h := newSelectionHarness(t, "hello world selection layer")
+		defer h.cleanup()
+		h.surface.root = 1
+		h.area.frame = driver.Bounds{Size: driver.Size{Width: 400, Height: 200}}
+		h.textView.frame = driver.Bounds{Origin: driver.Point{X: 20, Y: 20}, Size: h.textView.box.Size}
+		h.textView.display()
+		content := h.textView.contentLayer
+		content.Send(sel("displayIfNeeded"))
+		if objc.Send[bool](content, sel("needsDisplay")) {
+			t.Fatal("content layer remained dirty after initial display")
+		}
+
+		// Selecting and dragging through multiple ranges must update only the
+		// dedicated CAShapeLayer behind contentLayer with zero contentLayer redraws.
+		h.textView.setSelected(0, 5)
+		selLayer := h.textView.selectionLayer
+		if selLayer == 0 {
+			t.Fatal("selectionLayer was not created")
+		}
+		if zSel, zContent := objc.Send[float64](selLayer, sel("zPosition")), objc.Send[float64](content, sel("zPosition")); zSel >= zContent {
+			t.Fatalf("selectionLayer zPosition = %v, want < contentLayer zPosition %v", zSel, zContent)
+		}
+		if selLayer.Send(sel("path")) == 0 {
+			t.Fatal("selectionLayer path is nil")
+		}
+		if objc.Send[bool](content, sel("needsDisplay")) {
+			t.Fatal("selecting text dirtied contentLayer")
+		}
+
+		frame1 := objc.Send[apple.CGRect](selLayer, sel("frame"))
+		h.textView.setSelected(0, 15)
+		if h.textView.selectionLayer != selLayer {
+			t.Fatal("selectionLayer was recreated instead of updated in place")
+		}
+		frame2 := objc.Send[apple.CGRect](selLayer, sel("frame"))
+		if frame2.Size.Width <= frame1.Size.Width {
+			t.Fatalf("extended selection width = %v, want > %v", frame2.Size.Width, frame1.Size.Width)
+		}
+		if objc.Send[bool](content, sel("needsDisplay")) {
+			t.Fatal("extending selection dirtied contentLayer")
+		}
+
+		h.textView.selColor = driver.RGBA(0x0066ff, 0.3)
+		h.textView.updateSelectionLayer()
+		if objc.Send[bool](content, sel("needsDisplay")) {
+			t.Fatal("changing SelectionColor dirtied contentLayer")
+		}
+
+		h.textView.setSelected(0, 0)
+		if h.textView.selectionLayer != 0 {
+			t.Fatal("clearing selection did not remove selectionLayer")
+		}
+		if objc.Send[bool](content, sel("needsDisplay")) {
+			t.Fatal("clearing selection dirtied contentLayer")
+		}
+	})
+}
