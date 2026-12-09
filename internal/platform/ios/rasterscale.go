@@ -55,6 +55,9 @@ func (v *view) followScale(vs *driver.ViewStyle) {
 			if w.selectionLayer != 0 {
 				w.selectionLayer.Send(sel("setContentsScale:"), w.contentScale())
 			}
+			for _, l := range w.bgLayers {
+				l.Send(sel("setContentsScale:"), w.contentScale())
+			}
 			if w.contentLayer != 0 {
 				w.contentLayer.Send(sel("setContentsScale:"), w.contentScale())
 				w.redraw()

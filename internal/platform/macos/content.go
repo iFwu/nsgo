@@ -42,10 +42,12 @@ var (
 // contentZ puts a content layer below the view's other sublayers (its
 // children and its border rings), where a backing store's contents draw.
 // selectionZ places text selection highlights below text glyphs yet above
-// background fills (zFill = -1020) and inset shadows (zInset = -1000).
+// inline span backgrounds (textBgZ), background fills (zFill = -1020), and
+// inset shadows (zInset = -1000).
 const (
 	contentZ   = -1
 	selectionZ = -2
+	textBgZ    = -3
 )
 
 func registerContent() {
@@ -95,7 +97,6 @@ func drawContent(_ objc.ID, _ objc.SEL, layer objc.ID, ctx uintptr) {
 			return
 		}
 		box := v.box
-		v.layout.DrawBackgrounds(ctx, apple.Rect(float64(box.Origin.X), float64(box.Origin.Y), 0, 0))
 		v.layout.Draw(ctx, h, apple.Rect(float64(box.Origin.X), float64(box.Origin.Y),
 			float64(box.Size.Width), float64(box.Size.Height)), baseUp)
 		if v.animated.Has(driver.PropTextColor) {
@@ -390,6 +391,11 @@ func (v *view) canDiscardContent() bool {
 	return true
 }
 
+func (v *view) updateTextBackgrounds() {
+	v.bgLayout, v.bgBox = v.layout, v.box
+	apple.UpdateTextBackgroundLayers(&v.bgLayers, v.layout, boxRect(v.box), v.attachContentLayer, contentActions, textBgZ, v.contentScale())
+}
+
 // display draws v's content, which can be seen: a content layer when Core
 // Animation next displays, a shader once the batch or the frame is
 // applied.
@@ -399,6 +405,9 @@ func (v *view) display() {
 			sh.shadeLater(v.surface, v)
 		}
 		return
+	}
+	if v.layout != nil && (v.bgLayout != v.layout || v.bgBox != v.box) {
+		v.updateTextBackgrounds()
 	}
 	fresh := v.contentLayer == 0
 	layer := v.drawLayer()
@@ -510,6 +519,9 @@ func (s *surface) rescale() {
 		if v.selectionLayer != 0 {
 			v.selectionLayer.Send(selSetContentsScale, v.contentScale())
 		}
+		for _, l := range v.bgLayers {
+			l.Send(selSetContentsScale, v.contentScale())
+		}
 		if v.contentLayer == 0 {
 			continue
 		}
@@ -519,9 +531,11 @@ func (s *surface) rescale() {
 	}
 }
 
-// forgetContent drops v's content and selection layers, which go with its view.
+// forgetContent drops v's content, selection, and span background layers, which go with its view.
 func (v *view) forgetContent() {
 	apple.DropSelectionLayer(&v.selectionLayer)
+	apple.DropTextBackgroundLayers(&v.bgLayers)
+	v.bgLayout = nil
 	if v.contentLayer != 0 {
 		delete(v.surface.displayedContent, v)
 		delete(drawers, v.contentLayer)

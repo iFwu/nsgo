@@ -145,6 +145,7 @@ func init() {
 	loadCanvasLayer(cg)
 	loadBorders(cg)
 	loadSelectionLayer(cg)
+	loadTextBackgroundLayer(cg)
 	qc := load("/System/Library/Frameworks/QuartzCore.framework/QuartzCore")
 	purego.RegisterLibFunc(&caCurrentMediaTime, qc, "CACurrentMediaTime")
 	if addr, err := purego.Dlsym(qc, "kCAContentsFormatRGBA8Uint"); err == nil && addr != 0 {

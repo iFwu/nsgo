@@ -3,6 +3,10 @@
 package macos
 
 import (
+	"bytes"
+	"image"
+	"image/png"
+	"math"
 	"strings"
 	"testing"
 
@@ -425,6 +429,175 @@ func TestSelectionUpdatesShapeLayerWithoutRedrawingContent(t *testing.T) {
 		}
 		if objc.Send[bool](content, sel("needsDisplay")) {
 			t.Fatal("clearing selection dirtied contentLayer")
+		}
+	})
+}
+
+func TestSelectionShowsAboveOpaqueSpanBackground(t *testing.T) {
+	onMain(func() {
+		loadAppKit()
+		pool := objc.ID(apple.Class("NSAutoreleasePool")).Send(selNew)
+		defer pool.Send(sel("drain"))
+		_ = objc.ID(apple.Class("NSApplication")).Send(sel("sharedApplication"))
+		window := objc.ID(classWindow).Send(selAlloc).Send(sel("initWithContentRect:styleMask:backing:defer:"),
+			apple.Rect(0, 0, 400, 200), uint(0), uint(2), false)
+		window.Send(sel("setReleasedWhenClosed:"), false)
+		s := newSurface(Options{Width: 400, Height: 200}, false)
+		s.env.PixelRatio = 2
+		s.window = window
+		window.Send(sel("setContentView:"), s.native)
+		defer func() {
+			s.clearSelection()
+			s.close()
+			delete(views, s.native)
+			s.native.Send(selRelease)
+			window.Send(sel("close"))
+			window.Send(selRelease)
+		}()
+
+		const text = "   MMMM   "
+		baseStyle := driver.TextStyle{
+			Font:  driver.Font{Family: driver.FontMonospace, Size: 18},
+			Color: driver.RGB(0x000000),
+		}
+		pillColor := driver.RGB(0xF2F2F5)
+		prepared := apple.TextEngine{}.Prepare(&driver.AttributedText{
+			Text:  text,
+			Style: baseStyle,
+			Spans: []driver.TextSpan{{
+				Start:      0,
+				End:        len(text),
+				Style:      baseStyle,
+				Background: driver.TextBackground{Color: pillColor, Radius: 4},
+			}},
+		})
+		size := prepared.Measure(driver.Auto)
+		layout := prepared.Layout(size).(*apple.Layout)
+		prepared.Release()
+
+		v := s.create(driver.KindText, 1)
+		s.views, s.root = []*view{nil, v}, 1
+		defer s.delete(v, false)
+		s.native.Send(selAddSubview, v.native)
+		v.frame = driver.Bounds{Size: size}
+		v.box = driver.Bounds{Size: size}
+		v.layout = layout
+		v.plain = text
+		v.selectable = driver.SelectableOn
+		v.selColor = driver.RGB(0x3366FF)
+		v.native.Send(selSetFrame, apple.Rect(0, 0, float64(size.Width), float64(size.Height)))
+		s.native.Send(sel("layoutSubtreeIfNeeded"))
+		v.updateTextBackgrounds()
+		v.display()
+		content := v.contentLayer
+		content.Send(sel("displayIfNeeded"))
+
+		if len(v.bgLayers) != 1 {
+			t.Fatalf("bgLayers count = %d, want 1", len(v.bgLayers))
+		}
+		bgFrame := objc.Send[apple.CGRect](v.bgLayers[0], sel("frame"))
+		const scale = 2.0
+		snapshot := func() image.Image {
+			t.Helper()
+			cgImg := apple.LayerImage(v.native.Send(selLayer), float64(size.Width), float64(size.Height), scale)
+			if cgImg == 0 {
+				t.Fatal("LayerImage returned nil")
+			}
+			defer apple.Release(cgImg)
+			data, err := apple.PNGImage(cgImg)
+			if err != nil {
+				t.Fatalf("PNGImage: %v", err)
+			}
+			img, err := png.Decode(bytes.NewReader(data))
+			if err != nil {
+				t.Fatalf("png.Decode: %v", err)
+			}
+			return img
+		}
+		countInterior := func(img image.Image) (pillPx, selPx, blueShiftPx, glyphPx int) {
+			b := img.Bounds()
+			x0 := max(b.Min.X, int(math.Ceil((bgFrame.Origin.X+2)*scale)))
+			x1 := min(b.Max.X, int(math.Floor((bgFrame.Origin.X+bgFrame.Size.Width-2)*scale)))
+			y0 := max(b.Min.Y, int(math.Ceil((bgFrame.Origin.Y+3)*scale)))
+			y1 := min(b.Max.Y, int(math.Floor((bgFrame.Origin.Y+bgFrame.Size.Height-3)*scale)))
+			if x1 <= x0 || y1 <= y0 {
+				t.Fatalf("degenerate pill interior [%d,%d)x[%d,%d) from bgFrame %+v", x0, x1, y0, y1, bgFrame)
+			}
+			absDiff := func(a, b int) int {
+				if a < b {
+					return b - a
+				}
+				return a - b
+			}
+			for y := y0; y < y1; y++ {
+				for x := x0; x < x1; x++ {
+					r16, g16, b16, a16 := img.At(x, y).RGBA()
+					r, g, bl, a := int(r16>>8), int(g16>>8), int(b16>>8), int(a16>>8)
+					if a < 200 {
+						continue
+					}
+					if absDiff(r, 0xF2) <= 8 && absDiff(g, 0xF2) <= 8 && absDiff(bl, 0xF5) <= 8 {
+						pillPx++
+					}
+					if absDiff(r, 0x33) <= 16 && absDiff(g, 0x66) <= 16 && absDiff(bl, 0xFF) <= 16 {
+						selPx++
+					}
+					if bl-r > 40 {
+						blueShiftPx++
+					}
+					if r < 60 && g < 60 && bl < 60 {
+						glyphPx++
+					}
+				}
+			}
+			return
+		}
+
+		// 1. Unselected: opaque #F2F2F5 pill and dark glyphs render; no selection.
+		pillPx, selPx, _, glyphPx := countInterior(snapshot())
+		if pillPx == 0 || selPx != 0 || glyphPx == 0 {
+			t.Fatalf("unselected interior pixels: pill=%d sel=%d glyph=%d, want pill>0 sel=0 glyph>0", pillPx, selPx, glyphPx)
+		}
+
+		// 2. Opaque selection: selection renders ABOVE opaque pill and BELOW glyphs,
+		// with zero contentLayer redraws.
+		v.setSelected(0, len(text))
+		if objc.Send[bool](content, sel("needsDisplay")) {
+			t.Fatal("selecting over opaque span background dirtied contentLayer")
+		}
+		bgZ := objc.Send[float64](v.bgLayers[0], sel("zPosition"))
+		selZ := objc.Send[float64](v.selectionLayer, sel("zPosition"))
+		contentZVal := objc.Send[float64](content, sel("zPosition"))
+		if !(bgZ < selZ && selZ < contentZVal) {
+			t.Fatalf("layer z order = bg(%g) sel(%g) content(%g), want bg < sel < content", bgZ, selZ, contentZVal)
+		}
+		pillPx, selPx, _, glyphPx = countInterior(snapshot())
+		if selPx == 0 || pillPx != 0 || glyphPx == 0 {
+			t.Fatalf("opaque-selected interior pixels: pill=%d sel=%d glyph=%d, want pill=0 sel>0 glyph>0", pillPx, selPx, glyphPx)
+		}
+
+		// 3. Translucent selection: blends visibly above opaque pill while glyphs stay dark.
+		v.selColor = driver.RGBA(0x3366FF, 0.5)
+		v.updateSelectionLayer()
+		if objc.Send[bool](content, sel("needsDisplay")) {
+			t.Fatal("updating SelectionColor over opaque span background dirtied contentLayer")
+		}
+		pillPx, _, blueShiftPx, glyphPx := countInterior(snapshot())
+		if blueShiftPx == 0 || pillPx != 0 || glyphPx == 0 {
+			t.Fatalf("translucent-selected interior pixels: pill=%d blueShift=%d glyph=%d, want pill=0 blueShift>0 glyph>0", pillPx, blueShiftPx, glyphPx)
+		}
+
+		// 4. Clearing selection restores the opaque pill with zero contentLayer redraws.
+		v.setSelected(0, 0)
+		if v.selectionLayer != 0 {
+			t.Fatal("clearing selection left selectionLayer attached")
+		}
+		if objc.Send[bool](content, sel("needsDisplay")) {
+			t.Fatal("clearing selection over opaque span background dirtied contentLayer")
+		}
+		pillPx, selPx, _, glyphPx = countInterior(snapshot())
+		if pillPx == 0 || selPx != 0 || glyphPx == 0 {
+			t.Fatalf("cleared interior pixels: pill=%d sel=%d glyph=%d, want pill>0 sel=0 glyph>0", pillPx, selPx, glyphPx)
 		}
 	})
 }

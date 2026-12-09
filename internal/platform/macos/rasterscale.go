@@ -55,6 +55,9 @@ func (v *view) followScale(vs *driver.ViewStyle) {
 			if w.selectionLayer != 0 {
 				w.selectionLayer.Send(selSetContentsScale, w.contentScale())
 			}
+			for _, l := range w.bgLayers {
+				l.Send(selSetContentsScale, w.contentScale())
+			}
 			if w.contentLayer != 0 {
 				w.contentLayer.Send(selSetContentsScale, w.contentScale())
 				w.sizeContent()

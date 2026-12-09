@@ -71,6 +71,9 @@ func (s *surface) container(host *view) objc.ID {
 	if host.selectionLayer != 0 {
 		host.attachContentLayer(host.selectionLayer)
 	}
+	for _, l := range host.bgLayers {
+		host.attachContentLayer(l)
+	}
 	if sh := shaders.Load(); sh != nil {
 		sh.attachLayer(host)
 	}

@@ -47,9 +47,13 @@ type view struct {
 	layer   objc.ID // cached backing layer of native
 	events  driver.EventMask
 	// contentLayer draws a text's or a canvas's content;
-	// selectionLayer highlights selected text ranges behind contentLayer.
+	// selectionLayer highlights selected text ranges behind contentLayer;
+	// bgLayers draw inline span backgrounds behind selectionLayer.
 	contentLayer   objc.ID
 	selectionLayer objc.ID
+	bgLayers       []objc.ID
+	bgLayout       *apple.Layout
+	bgBox          driver.Bounds
 	// laidFrame is the frame contentLayer was last given, and needFrame
 	// the frame its content last needed (contentFrame), which a text's
 	// may be smaller than.
@@ -1796,6 +1800,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 			}
 			v.spans = it.Text.Spans
 			v.textChanged(it.Text.Text)
+			v.updateTextBackgrounds()
 			if v.selEnd > v.selStart || v.selectionLayer != 0 {
 				v.updateSelectionLayer()
 			}
