@@ -559,18 +559,41 @@ func TestSelectionShowsAboveOpaqueSpanBackground(t *testing.T) {
 			t.Fatalf("unselected interior pixels: pill=%d sel=%d glyph=%d, want pill>0 sel=0 glyph>0", pillPx, selPx, glyphPx)
 		}
 
+		assertLayerOrder := func(hostLayer objc.ID) {
+			t.Helper()
+			bgZ := objc.Send[float64](v.bgLayers[0], sel("zPosition"))
+			selZ := objc.Send[float64](v.selectionLayer, sel("zPosition"))
+			contentZVal := objc.Send[float64](content, sel("zPosition"))
+			if !(bgZ < selZ && selZ < contentZVal) {
+				t.Fatalf("layer z order = bg(%g) sel(%g) content(%g), want bg < sel < content", bgZ, selZ, contentZVal)
+			}
+			subs := hostLayer.Send(sel("sublayers"))
+			n := objc.Send[uint](subs, sel("count"))
+			bgIdx, selIdx, contentIdx := -1, -1, -1
+			for i := range n {
+				sub := subs.Send(sel("objectAtIndex:"), i)
+				switch sub {
+				case v.bgLayers[0]:
+					bgIdx = int(i)
+				case v.selectionLayer:
+					selIdx = int(i)
+				case content:
+					contentIdx = int(i)
+				}
+			}
+			if !(0 <= bgIdx && bgIdx < selIdx && selIdx < contentIdx) {
+				t.Fatalf("sublayers array order = bg(%d) sel(%d) content(%d) of %d, want 0 <= bg < sel < content",
+					bgIdx, selIdx, contentIdx, n)
+			}
+		}
+
 		// 2. Opaque selection: selection renders ABOVE opaque pill and BELOW glyphs,
 		// with zero contentLayer redraws.
 		v.setSelected(0, len(text))
 		if objc.Send[bool](content, sel("needsDisplay")) {
 			t.Fatal("selecting over opaque span background dirtied contentLayer")
 		}
-		bgZ := objc.Send[float64](v.bgLayers[0], sel("zPosition"))
-		selZ := objc.Send[float64](v.selectionLayer, sel("zPosition"))
-		contentZVal := objc.Send[float64](content, sel("zPosition"))
-		if !(bgZ < selZ && selZ < contentZVal) {
-			t.Fatalf("layer z order = bg(%g) sel(%g) content(%g), want bg < sel < content", bgZ, selZ, contentZVal)
-		}
+		assertLayerOrder(v.native.Send(selLayer))
 		pillPx, selPx, _, glyphPx = countInterior(snapshot())
 		if selPx == 0 || pillPx != 0 || glyphPx == 0 {
 			t.Fatalf("opaque-selected interior pixels: pill=%d sel=%d glyph=%d, want pill=0 sel>0 glyph>0", pillPx, selPx, glyphPx)
@@ -598,6 +621,33 @@ func TestSelectionShowsAboveOpaqueSpanBackground(t *testing.T) {
 		pillPx, selPx, _, glyphPx = countInterior(snapshot())
 		if pillPx == 0 || selPx != 0 || glyphPx == 0 {
 			t.Fatalf("cleared interior pixels: pill=%d sel=%d glyph=%d, want pill>0 sel=0 glyph>0", pillPx, selPx, glyphPx)
+		}
+
+		// 5. Span backgrounds created AFTER both contentLayer and selectionLayer still
+		// insert below selectionLayer in sublayers array order.
+		apple.DropTextBackgroundLayers(&v.bgLayers)
+		v.selColor = driver.RGB(0x3366FF)
+		v.setSelected(0, len(text))
+		v.updateTextBackgrounds()
+		if len(v.bgLayers) != 1 {
+			t.Fatalf("late bgLayers count = %d, want 1", len(v.bgLayers))
+		}
+		assertLayerOrder(v.native.Send(selLayer))
+		pillPx, selPx, _, glyphPx = countInterior(snapshot())
+		if selPx == 0 || pillPx != 0 || glyphPx == 0 {
+			t.Fatalf("late-bg selected interior pixels: pill=%d sel=%d glyph=%d, want pill=0 sel>0 glyph>0", pillPx, selPx, glyphPx)
+		}
+
+		// 6. Migrating into a clip holder preserves bg -> selection -> content order.
+		holder := s.container(v)
+		if holder == 0 || holder == v.native {
+			t.Fatalf("container returned %#x (native=%#x), want dedicated holder", holder, v.native)
+		}
+		s.native.Send(sel("layoutSubtreeIfNeeded"))
+		assertLayerOrder(holder.Send(selLayer))
+		pillPx, selPx, _, glyphPx = countInterior(snapshot())
+		if selPx == 0 || pillPx != 0 || glyphPx == 0 {
+			t.Fatalf("clip-holder selected interior pixels: pill=%d sel=%d glyph=%d, want pill=0 sel>0 glyph>0", pillPx, selPx, glyphPx)
 		}
 	})
 }

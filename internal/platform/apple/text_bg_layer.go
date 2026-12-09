@@ -76,15 +76,18 @@ func UpdateTextBackgroundLayers(layers *[]objc.ID, l *Layout, box CGRect, attach
 		cur = cur[:len(groups)]
 	}
 	for i, g := range groups {
+		z := TextBackgroundLayerZ(baseZ, i)
 		var layer objc.ID
 		if i < len(cur) && cur[i] != 0 {
 			layer = cur[i]
+			MsgSetFloat64(layer, selSetZPos, z)
 		} else {
 			layer = objc.ID(Class("CAShapeLayer")).Send(selNew)
 			if actions != 0 {
 				Msg(layer, selSetActions, uintptr(actions))
 			}
 			MsgSetFloat64(layer, selSetContentsScale, scale)
+			MsgSetFloat64(layer, selSetZPos, z)
 			attach(layer)
 			Msg(layer, selRelease)
 			if i < len(cur) {
@@ -93,7 +96,6 @@ func UpdateTextBackgroundLayers(layers *[]objc.ID, l *Layout, box CGRect, attach
 				cur = append(cur, layer)
 			}
 		}
-		MsgSetFloat64(layer, selSetZPos, TextBackgroundLayerZ(baseZ, i))
 		MsgRect(layer, selSetFrame, Rect(g.Bounds[0], g.Bounds[1], g.Bounds[2], g.Bounds[3]))
 		path := textBackgroundPath(g.Boxes)
 		Msg(layer, selSetPath, path)
