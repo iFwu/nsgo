@@ -644,6 +644,7 @@ func TestSelectionShowsAboveOpaqueSpanBackground(t *testing.T) {
 			t.Fatalf("container returned %#x (native=%#x), want dedicated holder", holder, v.native)
 		}
 		s.native.Send(sel("layoutSubtreeIfNeeded"))
+		window.Send(sel("displayIfNeeded"))
 		assertLayerOrder(holder.Send(selLayer))
 		pillPx, selPx, _, glyphPx = countInterior(snapshot())
 		if selPx == 0 || pillPx != 0 || glyphPx == 0 {
