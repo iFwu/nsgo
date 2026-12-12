@@ -1116,7 +1116,7 @@ func newSurface(opts Options, embedded bool) *surface {
 		apple.Rect(0, 0, float64(opts.Width), float64(opts.Height)))
 	s.native.Send(selSetWantsLayer, true)
 	views[s.native] = &view{surface: s}
-	// Moves over the whole surface pick the hovers (filterEvent), in a background window too and over views with no mouse handlers, and set the cursor while the app is active: macOS shows only the active app's cursors. AppKit sends no cursorUpdate: to an area that is active always, so the cursor updates it asks for as the mouse comes in, and as the app becomes active under a resting mouse, take a second area, active in the active app only.
+	// Track the whole surface, including views without mouse handlers and nonactivating panels. Ordinary windows filter inactive hovers in pick and mouseEntered. AppKit sends no cursorUpdate: to an area that is active always, so the cursor uses a second area, active in the active app only.
 	const mouseMoved, cursorUpdate, activeInActiveApp, activeAlways, inVisibleRect = 0x02, 0x04, 0x40, 0x80, 0x200
 	for _, options := range []uint{mouseMoved | activeAlways | inVisibleRect, cursorUpdate | activeInActiveApp | inVisibleRect} {
 		area := objc.ID(apple.Class("NSTrackingArea")).Send(selAlloc).Send(sel("initWithRect:options:owner:userInfo:"),
@@ -1771,8 +1771,17 @@ func (s *surface) refresh() {
 		rescale := env.PixelRatio != s.env.PixelRatio
 		darkChanged := env.Dark != s.env.Dark
 		redock := s.dock.Edge != driver.WindowPlaceDefault && !slices.Equal(env.Displays, s.env.Displays)
+		lifecycleChanged := env.Lifecycle != s.env.Lifecycle
 		s.env = env
 		s.engine.SetEnvironment(env)
+		if lifecycleChanged && s.tracksAppActivation() {
+			// Resigning may not send a tracking exit. Cancel pending hovers
+			// even if neither the pointer nor the content moves again.
+			if env.Lifecycle == driver.LifecycleActive {
+				s.syncOverlayPanels()
+			}
+			s.pickHere()
+		}
 		if darkChanged && s.selecting != nil {
 			s.selecting.recolor()
 		}
@@ -3976,13 +3985,28 @@ func cursorUpdate(self objc.ID, _ objc.SEL, _ objc.ID) {
 	}
 }
 
+// Panels can be nonactivating. Tests drive their own pointer, and embedded
+// views leave window activation to their host.
+func (s *surface) tracksAppActivation() bool {
+	return s.ownWindow() && s.test == nil
+}
+
+// A layout batch repicks from mouseLocationOutsideOfEventStream, which
+// includes points covered by another app. A miss clears any old hovers.
+func (s *surface) backgroundWindow() bool {
+	return s.tracksAppActivation() && s.env.Lifecycle != driver.LifecycleActive
+}
+
 // pick follows what is under the mouse at loc, a point of the window: the views hovered and the cursor. AppKit's tracking areas and cursor rects would find a view through the overlays above it; the hit test does not. moving is true when AppKit is about to deliver the mouse move itself.
 func (s *surface) pick(loc apple.CGPoint, always, moving bool) {
 	up := objc.ID(apple.Msg(s.native, selSuperview))
 	if s.window == 0 || up == 0 || s.settingPanelFrame {
 		return
 	}
-	hit := s.hitAt(loc)
+	var hit objc.ID
+	if !s.backgroundWindow() {
+		hit = s.hitAt(loc)
+	}
 	s.pickHit(hit, up, loc, always, moving)
 }
 
@@ -4418,7 +4442,7 @@ func invisibleCursor() objc.ID {
 // under the views it enters.
 func mouseEntered(self objc.ID, _ objc.SEL, event objc.ID) {
 	v := views[self]
-	if v == nil || !inputAllowed(event) {
+	if v == nil || !inputAllowed(event) || v.surface.backgroundWindow() {
 		return
 	}
 	defer v.surface.measuring(false)()
@@ -4464,7 +4488,7 @@ func (s *surface) modifiersChanged(event objc.ID) {
 // up the responder chain, since the views around follow their own areas.
 func mouseMoved(self objc.ID, _ objc.SEL, event objc.ID) {
 	v := views[self]
-	if v == nil || v.native != self || !inputAllowed(event) {
+	if v == nil || v.native != self || !inputAllowed(event) || v.surface.backgroundWindow() {
 		return
 	}
 	defer v.surface.measuring(false)()

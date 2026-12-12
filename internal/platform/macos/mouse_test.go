@@ -194,5 +194,64 @@ func TestWindowViewLeavesWhenItStopsHearingHovers(t *testing.T) {
 		if fmt.Sprint(heard) != fmt.Sprint(want) {
 			t.Fatalf("the pointer resting on the button once it heard hovers again reported %v, want %v", heard, want)
 		}
+
+		// A layout batch repicks from screen coordinates even if another
+		// app now covers the button. Leave once, then ignore further picks
+		// and tracking-area entries until the app is active again.
+		s.testPointer = &on
+		s.env.Lifecycle = driver.LifecycleInactive
+		s.pickHere()
+		want = append(want, driver.EventMouseLeave)
+		s.contentMoved(false)
+		mouseEntered(button.native, 0, 0)
+		s.env.Lifecycle = driver.LifecycleBackground
+		s.pick(on, true, true)
+		if button.over || fmt.Sprint(heard) != fmt.Sprint(want) {
+			t.Fatalf("background picks reported %v, want %v and no hover", heard, want)
+		}
+		s.env.Lifecycle = driver.LifecycleActive
+		s.pickHere()
+		want = append(want, driver.EventMouseEnter)
+		if !button.over || fmt.Sprint(heard) != fmt.Sprint(want) {
+			t.Fatalf("active pick reported %v, want %v and hover", heard, want)
+		}
+	})
+}
+
+// A delayed overlay can reach the window after deactivation even if no
+// more pointer events arrive. It must stay in the view tree, not order a panel.
+func TestBackgroundWindowDoesNotOrderOverlay(t *testing.T) {
+	onMain(func() {
+		loadAppKit()
+		pool := objc.ID(apple.Class("NSAutoreleasePool")).Send(selNew)
+		defer pool.Send(sel("drain"))
+		window := newTestNSWindow()
+		defer window.Send(selRelease)
+		defer window.Send(sel("close"))
+		s := newSurface(Options{Width: 200, Height: 100}, false)
+		s.window = window
+		window.Send(sel("setContentView:"), s.native)
+		defer func() {
+			s.close()
+			delete(views, s.native)
+			s.native.Send(selRelease)
+		}()
+		root := s.create(driver.KindView, 1)
+		popup := s.create(driver.KindView, 2)
+		s.views, s.root = []*view{nil, root, popup}, 1
+		defer s.delete(root, false)
+		defer s.delete(popup, false)
+		defer s.closeOverlayPanels()
+		s.native.Send(selAddSubview, root.native)
+		popup.up = root
+		popup.props = &driver.ViewProps{BeyondWindow: true}
+		root.childHost().Send(selAddSubview, popup.native)
+		for _, lc := range []driver.Lifecycle{driver.LifecycleInactive, driver.LifecycleBackground} {
+			s.env.Lifecycle = lc
+			s.syncOverlayPanels()
+			if overlayPanelOf(popup) != nil || popup.native.Send(selSuperview) != root.childHost() {
+				t.Fatalf("%v: the delayed overlay was promoted to a child panel", lc)
+			}
+		}
 	})
 }
