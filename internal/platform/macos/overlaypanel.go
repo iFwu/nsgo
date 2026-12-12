@@ -122,7 +122,7 @@ func (s *surface) syncOverlayPanels() {
 			p.close()
 		}
 	}
-	if root != nil && s.window != 0 && s.beyondCount > 0 {
+	if root != nil && s.window != 0 && s.beyondCount > 0 && !s.backgroundWindow() {
 		subs := root.childHost().Send(selSubviews)
 		for i := range apple.Msg(subs, selCount) {
 			v := views[subs.Send(selObjectAtIndex, i)]
@@ -188,8 +188,18 @@ func cgBounds(r apple.CGRect) driver.Bounds {
 		Size: driver.Size{Width: driver.Points(r.Size.Width), Height: driver.Points(r.Size.Height)}}
 }
 
+// Ordering a child panel can raise its parent too. Check AppKit at the
+// point of ordering: a batch queued while active may arrive before the
+// resign notification updates s.env.
+func (s *surface) canOrderOverlay() bool {
+	return !s.tracksAppActivation() || s.env.Lifecycle == driver.LifecycleActive && objc.Send[bool](nsApp(), sel("isActive"))
+}
+
 // openOverlayPanel moves overlay v of root into a panel of its own.
 func (s *surface) openOverlayPanel(root, v *view) {
+	if !s.canOrderOverlay() {
+		return
+	}
 	registerOverlayPanels()
 	const borderless, nonactivating, buffered = 0, 1 << 7, 2
 	panel := objc.ID(classOverlayPanel).Send(selAlloc).Send(sel("initWithContentRect:styleMask:backing:defer:"),
@@ -263,7 +273,7 @@ func (p *overlayPanel) close() {
 	if focused || isKey {
 		// The keyboard focus in it goes back to the window.
 		panel.Send(selMakeFirstResponer, objc.ID(0))
-		if isKey && !s.closed && s.window == p.owner && s.window != 0 {
+		if isKey && !s.closed && s.window == p.owner && s.window != 0 && s.canOrderOverlay() {
 			s.window.Send(sel("makeKeyWindow"))
 		}
 	}
@@ -567,7 +577,7 @@ func (s *surface) makeFirstResponder(n objc.ID) bool {
 	ok := objc.Send[bool](into, selMakeFirstResponer, n)
 	key := objc.Send[bool](s.window, sel("isKeyWindow")) || overlayPanelKey(s)
 	switch {
-	case !key:
+	case !key || !s.canOrderOverlay():
 	case into != s.window && windowEditingIn(into):
 		into.Send(sel("makeKeyWindow"))
 	case into != s.window || !objc.Send[bool](s.window, sel("isKeyWindow")):
