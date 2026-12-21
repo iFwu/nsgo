@@ -17,6 +17,8 @@ core.Scroll{Style: core.Style{FlexGrow: 1}, Children: []core.Node{
 
 Put padding on the content, not around the scroll view, so the scroll bar stays at the edge.
 
+In a vertical scroll view, `core.Each` can leave distant rows unbuilt. For keyboard navigation use `core.EachWithTarget(items, key, selectedKey, row)` to build the target even before it comes into sight. Call `Reveal` on its `Ref` in an effect, after the row has been built. This does not keep offscreen native views alive.
+
 - `Behavior` sets paging, snapping, bouncing and when the keyboard hides.
 - `OnRefresh` and `Refreshing` add pull to refresh.
 - `MinZoomScale` and `MaxZoomScale` allow pinch zoom.

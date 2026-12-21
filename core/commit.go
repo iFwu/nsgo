@@ -106,7 +106,7 @@ func (t *Tree) commit(shared bool) *driver.MountBatch {
 			t.updatePointerEvents()
 		}
 		t.updateRelationStyles()
-		t.commitRound()
+		t.commitRound(round == maxRounds-1)
 		if len(t.auxClicks) > 0 {
 			t.deliverAuxClicks()
 		}
@@ -446,7 +446,7 @@ func (t *Tree) checkCommit(needLayout bool) {
 		}
 	}
 	t.full = true
-	t.commitRound()
+	t.commitRound(true)
 	if missed := t.items[sent:]; len(missed) > 0 {
 		var b strings.Builder
 		for _, it := range missed {
@@ -481,7 +481,7 @@ func (t *Tree) flushCommands() {
 	t.commands = t.commands[:0]
 }
 
-func (t *Tree) commitRound() {
+func (t *Tree) commitRound(last bool) {
 	t.changed = false
 	t.fullRound, t.full = t.full, false
 	env := t.root.Env()
@@ -521,7 +521,7 @@ func (t *Tree) commitRound() {
 		len(t.peerParents) == 0 && len(t.anchoredScrolls) == 0 &&
 		len(t.edgePinned) == 0 && len(t.pendingOverflow) == 0 &&
 		len(t.scrollAnchors) == 0 && len(t.labels) == 0 && len(t.tooltips) == 0 &&
-		len(t.scrollTargets) == 0 &&
+		len(t.scrollTargets) == 0 && len(t.reveals) == 0 &&
 		len(t.view.hosted) == 0 && len(t.frames) == 0 && !t.keysChanged &&
 		!t.topBgDirty && !t.hasAttachments && !t.hasGroups && t.updateListsFn == nil &&
 		t.nav == nil && len(t.backs) == 0 && !t.historyAgain &&
@@ -619,6 +619,7 @@ func (t *Tree) commitRound() {
 	t.updateScrollTargets()
 	t.markHeaderScrolls()
 	t.markEdgeScrolls()
+	revealed := len(t.reveals)
 	t.revealViews()
 	if len(t.scrollAnchors) > 0 {
 		t.keepAnchors()
@@ -686,6 +687,7 @@ func (t *Tree) commitRound() {
 	t.lap(phaseCull)
 	t.emitMoves()
 	t.lap(phaseMount)
+	t.cull.reflow = false
 	t.syncCulled()
 	for _, id := range t.released {
 		if n := t.nodes[id]; n != nil {
@@ -694,6 +696,12 @@ func (t *Tree) commitRound() {
 	}
 	t.flushOverflow()
 	t.lap(phaseCull)
+	// A jump can replace nearby placeholders with differently sized rows.
+	// Finish the reveal against their layout in this commit, leaving new
+	// requests (including those from layout handlers) for their own round.
+	if revealed > 0 && (last || !t.cull.reflow || !t.changed) {
+		t.reveals = slices.Delete(t.reveals, 0, revealed)
+	}
 	for _, n := range t.transits {
 		n.transit = false
 	}

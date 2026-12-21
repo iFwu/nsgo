@@ -65,6 +65,65 @@ func TestEachInScrollBuildsOnlyRowsNearTheViewport(t *testing.T) {
 	}
 }
 
+func TestEachBuildsOnlyTheRequestedDistantRow(t *testing.T) {
+	var target *Signal[int]
+	var items *Signal[[]int]
+	var built []int
+	h := newHost(t, Size{Width: 200, Height: 300}, func(cx *Scope) Node {
+		target = NewSignal(cx, -1)
+		items = NewSignalFunc(cx, eachItems(1000), nil)
+		return Scroll{Style: Style{Height: Pt(300)}, Children: []Node{
+			EachWithTarget(items.Get, func(i int) int { return i }, target.Get,
+				func(cx *Scope, item func() int, _ func() int) Node {
+					built = append(built, item())
+					return eachRowNode(item())
+				}),
+		}}
+	})
+	h.commit()
+	h.paced()
+	built = nil
+	target.Set(999)
+	h.commit()
+	h.paced()
+	if !slices.Equal(built, []int{999}) || h.find("row 999").created {
+		t.Fatalf("built %v, want just row 999 with its native view still culled", built)
+	}
+	target.Set(1000)
+	items.Set(eachItems(1001))
+	h.commit()
+	h.paced()
+	if !slices.Equal(built, []int{999, 1000}) {
+		t.Fatalf("built %v after the missing target arrived", built)
+	}
+}
+
+func TestEachRevealSettlesWithNewNeighbors(t *testing.T) {
+	items := eachItems(100)
+	var ref Ref
+	h := newHost(t, Size{Width: 200, Height: 300}, func(cx *Scope) Node {
+		return Scroll{TestID: "scroll", Style: Style{Height: Pt(300)}, Children: []Node{
+			EachWithTarget(func() []int { return items }, func(i int) int { return i }, func() int { return 99 },
+				func(cx *Scope, item func() int, _ func() int) Node {
+					v := View{Style: Style{Height: Pt(44), Margin: Edges{Top: 6}, FlexShrink: NoShrink}}
+					if item() == 99 {
+						v.Ref = &ref
+					}
+					return v
+				}),
+		}}
+	})
+	h.commit()
+	h.paced()
+	ref.Reveal(RevealOptions{Vertical: ScrollAlignNearest})
+	h.commit()
+	h.paced()
+	scroll := h.find("scroll").scroll
+	if scroll.Offset.Y != scroll.content.Height-300 {
+		t.Fatalf("last row below viewport: offset %v, content %v", scroll.Offset.Y, scroll.content.Height)
+	}
+}
+
 func TestEachInScrollMatchesFullyBuiltRows(t *testing.T) {
 	const count = 1000
 	items := eachItems(count)
