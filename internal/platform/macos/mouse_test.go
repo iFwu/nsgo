@@ -98,6 +98,7 @@ func TestWindowHoversViewOutsideItsParent(t *testing.T) {
 		s.animator = driver.NewAnimator(func(driver.Event) {})
 		s.window = window
 		window.Send(sel("setContentView:"), s.native)
+		s.env.Lifecycle = driver.LifecycleActive
 		defer func() {
 			s.close()
 			delete(views, s.native)
@@ -170,6 +171,7 @@ func TestWindowViewLeavesWhenItStopsHearingHovers(t *testing.T) {
 		s.animator = driver.NewAnimator(func(driver.Event) {})
 		s.window = window
 		window.Send(sel("setContentView:"), s.native)
+		s.env.Lifecycle = driver.LifecycleActive
 		defer func() {
 			s.close()
 			delete(views, s.native)
@@ -205,6 +207,145 @@ func TestWindowViewLeavesWhenItStopsHearingHovers(t *testing.T) {
 		want = append(want, driver.EventMouseEnter)
 		if fmt.Sprint(heard) != fmt.Sprint(want) {
 			t.Fatalf("the pointer resting on the button once it heard hovers again reported %v, want %v", heard, want)
+		}
+	})
+}
+
+// An ordinary window clears its hover on deactivation, ignores background
+// layout repicks and tracking-area events while inactive, and hovers again
+// once active.
+func TestInactiveWindowClearsHoverAndIgnoresBackgroundPicks(t *testing.T) {
+	onMain(func() {
+		loadAppKit()
+		pool := objc.ID(apple.Class("NSAutoreleasePool")).Send(selNew)
+		defer pool.Send(sel("drain"))
+		var heard []driver.EventKind
+		eng := engine.Start(actionEngine{}, func(*core.Scope) core.Node { return core.View{} }, engine.Options{Event: func(_ uint32, e driver.Event) {
+			if e.Kind == driver.EventMouseEnter || e.Kind == driver.EventMouseMove || e.Kind == driver.EventMouseLeave {
+				heard = append(heard, e.Kind)
+			}
+		}})
+		defer eng.Close()
+		window := objc.ID(classWindow).Send(selAlloc).Send(sel("initWithContentRect:styleMask:backing:defer:"),
+			apple.Rect(0, 0, 300, 200), uint(0), uint(2), false)
+		window.Send(sel("setReleasedWhenClosed:"), false)
+		s := newSurface(Options{Width: 300, Height: 200}, false)
+		s.engine = eng
+		s.views = make([]*view, 2)
+		s.animator = driver.NewAnimator(func(driver.Event) {})
+		s.window = window
+		window.Send(sel("setContentView:"), s.native)
+		s.env.Lifecycle = driver.LifecycleActive
+		defer func() {
+			s.close()
+			delete(views, s.native)
+			s.native.Send(selRelease)
+			window.Send(sel("close"))
+			window.Send(selRelease)
+		}()
+
+		button := s.create(driver.KindView, 1)
+		s.views[1] = button
+		button.native.Send(selSetFrame, apple.Rect(0, 0, 120, 200))
+		button.frame, button.framed = driver.Bounds{Size: driver.Size{Width: 120, Height: 200}}, true
+		s.native.Send(selAddSubview, button.native)
+		button.setEvents(1<<driver.EventMouseEnter | 1<<driver.EventMouseMove | 1<<driver.EventMouseLeave)
+		defer s.delete(button, false)
+
+		toWin := func(x, y float64) apple.CGPoint {
+			return objc.Send[apple.CGPoint](s.native, sel("convertPoint:toView:"), apple.CGPoint{X: x, Y: y}, objc.ID(0))
+		}
+		on, off := toWin(60, 100), toWin(200, 100)
+		s.testPointer = &on
+		s.pick(on, true, false)
+		want := []driver.EventKind{driver.EventMouseEnter}
+		if !button.over || fmt.Sprint(heard) != fmt.Sprint(want) {
+			t.Fatalf("initial active pick reported %v, want %v and hover", heard, want)
+		}
+
+		// Resigning clears the active hover even without a pointer move or tracking exit.
+		if !objc.Send[bool](nsApp(), sel("isActive")) {
+			s.refresh()
+		} else {
+			s.env.Lifecycle = driver.LifecycleInactive
+			s.pickHere()
+		}
+		want = append(want, driver.EventMouseLeave)
+		if button.over || fmt.Sprint(heard) != fmt.Sprint(want) {
+			t.Fatalf("deactivation reported %v, want %v and no hover", heard, want)
+		}
+
+		// Background layout repicks and tracking-area callbacks must not re-hover.
+		s.env.Lifecycle = driver.LifecycleInactive
+		s.contentMoved(false)
+		mouseEntered(button.native, 0, 0)
+		mouseMoved(button.native, 0, 0)
+		s.env.Lifecycle = driver.LifecycleBackground
+		s.pick(on, true, true)
+		s.contentMoved(false)
+		if button.over || fmt.Sprint(heard) != fmt.Sprint(want) {
+			t.Fatalf("background picks reported %v, want %v and no hover", heard, want)
+		}
+
+		// Reactivating under a resting pointer restores hover and normal exit.
+		s.env.Lifecycle = driver.LifecycleActive
+		s.pickHere()
+		want = append(want, driver.EventMouseEnter)
+		if !button.over || fmt.Sprint(heard) != fmt.Sprint(want) {
+			t.Fatalf("active pick reported %v, want %v and hover", heard, want)
+		}
+		s.pick(off, true, false)
+		want = append(want, driver.EventMouseLeave)
+		if button.over || fmt.Sprint(heard) != fmt.Sprint(want) {
+			t.Fatalf("moving off after activation reported %v, want %v and no hover", heard, want)
+		}
+	})
+}
+
+// A delayed overlay can reach the window after deactivation even if no
+// more pointer events arrive. It must stay in the view tree, not order a panel.
+func TestBackgroundWindowDoesNotOrderOverlay(t *testing.T) {
+	onMain(func() {
+		loadAppKit()
+		pool := objc.ID(apple.Class("NSAutoreleasePool")).Send(selNew)
+		defer pool.Send(sel("drain"))
+		window := newTestNSWindow()
+		defer window.Send(selRelease)
+		defer window.Send(sel("close"))
+		s := newSurface(Options{Width: 200, Height: 100}, false)
+		s.window = window
+		window.Send(sel("setContentView:"), s.native)
+		defer func() {
+			s.close()
+			delete(views, s.native)
+			s.native.Send(selRelease)
+		}()
+		root := s.create(driver.KindView, 1)
+		popup := s.create(driver.KindView, 2)
+		s.views, s.root = []*view{nil, root, popup}, 1
+		defer s.delete(root, false)
+		defer s.delete(popup, false)
+		defer s.closeOverlayPanels()
+		s.native.Send(selAddSubview, root.native)
+		popup.up = root
+		popup.props = &driver.ViewProps{BeyondWindow: true}
+		s.beyondCount = 1
+		root.childHost().Send(selAddSubview, popup.native)
+		for _, lc := range []driver.Lifecycle{driver.LifecycleInactive, driver.LifecycleBackground} {
+			s.env.Lifecycle = lc
+			s.syncOverlayPanels()
+			if overlayPanelOf(popup) != nil || popup.native.Send(selSuperview) != root.childHost() {
+				t.Fatalf("%v: the delayed overlay was promoted to a child panel", lc)
+			}
+		}
+		if !objc.Send[bool](nsApp(), sel("isActive")) {
+			// A batch queued while active can arrive before the resign notification
+			// updates s.env; AppKit's live active state still blocks panel ordering.
+			s.env.Lifecycle = driver.LifecycleActive
+			s.syncOverlayPanels()
+			if overlayPanelOf(popup) != nil || popup.native.Send(selSuperview) != root.childHost() {
+				t.Fatal("in-flight active batch promoted a child panel while NSApp is inactive")
+			}
 		}
 	})
 }
