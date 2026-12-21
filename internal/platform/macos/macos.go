@@ -1203,7 +1203,7 @@ func newSurface(opts Options, embedded bool) *surface {
 		apple.Rect(0, 0, float64(opts.Width), float64(opts.Height)))
 	s.native.Send(selSetWantsLayer, true)
 	views[s.native] = &view{surface: s}
-	// Track the whole surface, including views without mouse handlers and nonactivating panels. Ordinary windows filter inactive hovers in pick and mouseEntered. AppKit sends no cursorUpdate: to an area that is active always, so the cursor uses a second area, active in the active app only.
+	// Moves over the whole surface pick the hovers (filterEvent), in a background window too and over views with no mouse handlers, and set the cursor while the app is active: macOS shows only the active app's cursors. AppKit sends no cursorUpdate: to an area that is active always, so the cursor updates it asks for as the mouse comes in, and as the app becomes active under a resting mouse, take a second area, active in the active app only.
 	const mouseMoved, cursorUpdate, activeInActiveApp, activeAlways, inVisibleRect = 0x02, 0x04, 0x40, 0x80, 0x200
 	for _, options := range []uint{mouseMoved | activeAlways | inVisibleRect, cursorUpdate | activeInActiveApp | inVisibleRect} {
 		area := objc.ID(apple.Class("NSTrackingArea")).Send(selAlloc).Send(sel("initWithRect:options:owner:userInfo:"),
@@ -1889,13 +1889,9 @@ func (s *surface) refresh() {
 		lifecycleChanged := env.Lifecycle != s.env.Lifecycle
 		s.env = env
 		s.engine.SetEnvironment(env)
-		if lifecycleChanged && s.tracksAppActivation() {
-			// Resigning may not send a tracking exit. Cancel pending hovers
-			// even if neither the pointer nor the content moves again.
-			if env.Lifecycle == driver.LifecycleActive {
-				s.syncOverlayPanels()
-			}
-			s.pickHere()
+		if lifecycleChanged && env.Lifecycle == driver.LifecycleActive && s.tracksAppActivation() {
+			// Overlays shown in the background waited for their panels.
+			s.syncOverlayPanels()
 		}
 		if darkChanged && s.selecting != nil {
 			s.selecting.recolor()
@@ -4456,8 +4452,7 @@ func (s *surface) tracksAppActivation() bool {
 	return s.ownWindow() && s.test == nil
 }
 
-// A layout batch repicks from mouseLocationOutsideOfEventStream, which
-// includes points covered by another app. A miss clears any old hovers.
+// backgroundWindow reports whether the window's app is not the active one: hovers still follow the pointer there, but no overlay takes a panel of its own.
 func (s *surface) backgroundWindow() bool {
 	return s.tracksAppActivation() && s.env.Lifecycle != driver.LifecycleActive
 }
@@ -4468,10 +4463,7 @@ func (s *surface) pick(loc apple.CGPoint, always, moving bool) {
 	if s.window == 0 || up == 0 || s.settingPanelFrame {
 		return
 	}
-	var hit objc.ID
-	if !s.backgroundWindow() {
-		hit = s.hitAt(loc)
-	}
+	hit := s.hitAt(loc)
 	s.pickHit(hit, up, loc, always, moving)
 }
 
@@ -4910,7 +4902,7 @@ func invisibleCursor() objc.ID {
 // under the views it enters.
 func mouseEntered(self objc.ID, _ objc.SEL, event objc.ID) {
 	v := views[self]
-	if v == nil || !inputAllowed(event) || v.surface.backgroundWindow() {
+	if v == nil || !inputAllowed(event) {
 		return
 	}
 	defer v.surface.measuring(false)()
@@ -4956,7 +4948,7 @@ func (s *surface) modifiersChanged(event objc.ID) {
 // up the responder chain, since the views around follow their own areas.
 func mouseMoved(self objc.ID, _ objc.SEL, event objc.ID) {
 	v := views[self]
-	if v == nil || v.native != self || !inputAllowed(event) || v.surface.backgroundWindow() {
+	if v == nil || v.native != self || !inputAllowed(event) {
 		return
 	}
 	defer v.surface.measuring(false)()
