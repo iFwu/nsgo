@@ -61,6 +61,12 @@ import (
 // Option configures Start.
 type Option func(*App)
 
+// ViewPacing lets a headless test exercise the runtime's lazy rows and
+// native view culling. By default steps can reach even offscreen views.
+func ViewPacing() Option {
+	return func(a *App) { a.viewPacing = true }
+}
+
 // Size sets the surface size; 390 by 844 points by default, and under `nsgo test -target macos` the main window's default size, 480 by 640.
 func Size(width, height driver.Points) Option {
 	return func(a *App) { a.size, a.sized = driver.Size{Width: width, Height: height}, true }
@@ -315,6 +321,7 @@ type OffscreenSurface struct {
 // goroutine; the app's goroutines reach it through Scope.Post, which App
 // runs when it settles.
 type App struct {
+	viewPacing    bool
 	touchGeometry driver.TouchTracker
 	pointerLock   driver.PointerLock
 	// PreciseLocationAnswer is the authorization returned by an explicit accuracy upgrade.
@@ -1100,8 +1107,7 @@ func start(t testing.TB, view func(cx *core.Scope) core.Node, fn func(app *core.
 	}
 	a.tree = core.NewTree(a.root, testAudioEngine{TextEngine: engine, app: a})
 	a.tree.SetGPUSubmitter(a.submitGPU)
-	// Steps reach every view, not only those in sight.
-	a.tree.SetViewPacing(false)
+	a.tree.SetViewPacing(a.viewPacing)
 	a.tree.Resize(a.size, driver.Geometry{})
 	env := driver.Environment{}
 	if a.env != nil {
@@ -1240,7 +1246,7 @@ func (a *App) Settle() {
 				}
 				if !a.surfaces[surface.ID()] {
 					a.surfaces[surface.ID()] = true
-					surface.SetViewPacing(false)
+					surface.SetViewPacing(a.viewPacing)
 					if a.env != nil {
 						surface.SetEnvironment(a.surfaceEnv(surface, *a.env))
 					}
