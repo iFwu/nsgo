@@ -432,7 +432,7 @@ func runCoveredHoverTargetProcess(t *testing.T) {
 					core.View{
 						TestID: "left",
 						StyleFunc: func() core.Style {
-							pad := core.Points(revSig.Get() % 4)
+							pad := core.Points(revSig.Get()%4 + 1)
 							return core.Style{
 								Width:      core.Pt(150),
 								Height:     core.Pt(200),
@@ -446,7 +446,7 @@ func runCoveredHoverTargetProcess(t *testing.T) {
 					core.View{
 						TestID: "right",
 						StyleFunc: func() core.Style {
-							pad := core.Points(revSig.Get() % 4)
+							pad := core.Points(revSig.Get()%4 + 1)
 							return core.Style{
 								Width:      core.Pt(150),
 								Height:     core.Pt(200),
@@ -457,6 +457,13 @@ func runCoveredHoverTargetProcess(t *testing.T) {
 						OnMouseEnter: func(core.MouseEvent) { rightEnter.Add(1) },
 						OnMouseLeave: func(core.MouseEvent) { rightLeave.Add(1) },
 						Children: []core.Node{
+							core.View{
+								TestID: "layout-probe",
+								Style: core.Style{
+									Width:  core.Pt(20),
+									Height: core.Pt(16),
+								},
+							},
 							core.Dynamic(func(*core.Scope) core.Node {
 								if !freshSig.Get() {
 									return nil
@@ -464,11 +471,10 @@ func runCoveredHoverTargetProcess(t *testing.T) {
 								return core.View{
 									TestID: "fresh",
 									StyleFunc: func() core.Style {
-										pad := core.Points(revSig.Get() % 4)
+										pad := core.Points(revSig.Get()%4 + 1)
 										return core.Style{
 											FlexGrow:   1,
 											Width:      core.Pct(100),
-											Height:     core.Pct(100),
 											Padding:    core.All(pad),
 											Background: core.RGB(0xffeedd),
 										}
@@ -523,7 +529,7 @@ func runCoveredHoverTargetProcess(t *testing.T) {
 		}
 
 		var surf *surface
-		var leftV, rightV *view
+		var leftV, rightV, probeV *view
 		if !waitUntil(5*time.Second, func() bool {
 			var ok bool
 			onMainSync(func() {
@@ -531,7 +537,7 @@ func runCoveredHoverTargetProcess(t *testing.T) {
 					if s.window == 0 || apple.GoString(s.window.Send(sel("title"))) != title {
 						continue
 					}
-					var l, r *view
+					var l, r, p *view
 					for _, v := range s.views {
 						if v == nil || !v.framed {
 							continue
@@ -541,10 +547,12 @@ func runCoveredHoverTargetProcess(t *testing.T) {
 							l = v
 						case "right":
 							r = v
+						case "layout-probe":
+							p = v
 						}
 					}
-					if l != nil && r != nil && !s.showFirst && objc.Send[bool](s.window, sel("isVisible")) {
-						surf, leftV, rightV = s, l, r
+					if l != nil && r != nil && p != nil && !s.showFirst && objc.Send[bool](s.window, sel("isVisible")) {
+						surf, leftV, rightV, probeV = s, l, r, p
 						ok = true
 						return
 					}
@@ -564,11 +572,12 @@ func runCoveredHoverTargetProcess(t *testing.T) {
 		defer cover.close()
 
 		var (
-			winA         int
-			mouseScreen  apple.CGPoint
-			leftCenterPt apple.CGPoint
-			liveMouse    bool
-			contentRect  apple.CGRect
+			winA          int
+			mouseScreen   apple.CGPoint
+			pointerWinLoc apple.CGPoint
+			leftCenterPt  apple.CGPoint
+			liveMouse     bool
+			contentRect   apple.CGRect
 		)
 		onMainSync(func() {
 			nsApp().Send(sel("activateIgnoringOtherApps:"), true)
@@ -585,10 +594,13 @@ func runCoveredHoverTargetProcess(t *testing.T) {
 			mLoc := objc.Send[apple.CGPoint](surf.window, sel("mouseLocationOutsideOfEventStream"))
 			hit := surf.hitAt(mLoc)
 			liveMouse = covers(rightV, hit)
-			if !liveMouse {
+			if liveMouse {
+				pointerWinLoc = mLoc
+			} else {
 				pt := objc.Send[apple.CGPoint](surf.native, sel("convertPoint:toView:"), apple.CGPoint{X: 225, Y: 100}, objc.ID(0))
 				p := pt
 				surf.testPointer = &p
+				pointerWinLoc = pt
 				mouseScreen = objc.Send[apple.CGPoint](surf.window, sel("convertPointToScreen:"), pt)
 			}
 			leftLocal := objc.Send[apple.CGPoint](surf.native, sel("convertPoint:toView:"), apple.CGPoint{X: 75, Y: 100}, objc.ID(0))
@@ -604,21 +616,39 @@ func runCoveredHoverTargetProcess(t *testing.T) {
 			return
 		}
 
-		triggerLayoutRepick := func(nextRev int, showFresh *bool) {
+		triggerLayoutRepick := func(nextRev int, showFresh *bool) error {
 			var before uint64
-			onMainSync(func() { before = surf.batch })
+			var beforeFrame driver.Bounds
+			onMainSync(func() {
+				before = surf.batch
+				beforeFrame = probeV.frame
+			})
 			appScope.Post(func() {
 				if showFresh != nil {
 					freshSig.Set(*showFresh)
 				}
 				revSig.Set(nextRev)
 			})
-			waitUntil(2*time.Second, func() bool {
+			if !waitUntil(2*time.Second, func() bool {
 				var cur uint64
-				onMainSync(func() { cur = surf.batch })
-				return cur > before
-			})
+				var curFrame driver.Bounds
+				onMainSync(func() {
+					cur = surf.batch
+					curFrame = probeV.frame
+				})
+				return cur > before && curFrame != beforeFrame
+			}) {
+				var cur uint64
+				var curFrame driver.Bounds
+				onMainSync(func() {
+					cur = surf.batch
+					curFrame = probeV.frame
+				})
+				return fmt.Errorf("layout repick rev=%d did not commit observable frame change: batch=%d(before=%d) probeFrame=%+v(before=%+v)",
+					nextRev, cur, before, curFrame, beforeFrame)
+			}
 			time.Sleep(80 * time.Millisecond)
+			return nil
 		}
 
 		readState := func() (lOver, rOver, fOver, active bool, occ uint) {
@@ -639,7 +669,10 @@ func runCoveredHoverTargetProcess(t *testing.T) {
 		const windowOcclusionVisible uint = 1 << 1 // NSWindowOcclusionStateVisible
 
 		// Stage 1: Foreground active window, uncovered -> normal hover on right.
-		triggerLayoutRepick(1, nil)
+		if err := triggerLayoutRepick(1, nil); err != nil {
+			done <- outcome{err: fmt.Errorf("stage1: %w", err)}
+			return
+		}
 		leftOver, rightOver, _, appActive, _ := readState()
 		t.Logf("stage1 (foreground): active=%t leftOver=%t rightOver=%t rightEnter=%d rightLeave=%d",
 			appActive, leftOver, rightOver, rightEnter.Load(), rightLeave.Load())
@@ -672,7 +705,10 @@ func runCoveredHoverTargetProcess(t *testing.T) {
 				active, frontWinAt(leftCenterPt), cover.win, frontWinAt(mouseScreen), winA)}
 			return
 		}
-		triggerLayoutRepick(2, nil)
+		if err := triggerLayoutRepick(2, nil); err != nil {
+			done <- outcome{err: fmt.Errorf("stage2: %w", err)}
+			return
+		}
 		_, rightOver, _, appActive, _ = readState()
 		t.Logf("stage2 (unfocused uncovered): activeA=%t rightOver=%t rightEnter=%d rightLeave=%d frontRight=%d",
 			appActive, rightOver, rightEnter.Load(), rightLeave.Load(), frontWinAt(mouseScreen))
@@ -703,28 +739,65 @@ func runCoveredHoverTargetProcess(t *testing.T) {
 				active, frontWinAt(mouseScreen), cover.win, frontWinAt(leftCenterPt), winA, occ)}
 			return
 		}
-		time.Sleep(100 * time.Millisecond)
+		if liveMouse {
+			if !waitUntil(2*time.Second, func() bool {
+				_, rOver, _, _, _ := readState()
+				return !rOver && rightLeave.Load() >= 1
+			}) {
+				_, rightOverAfterCover, _, _, occ3 := readState()
+				done <- outcome{err: fmt.Errorf("stage3a liveMouse cover did not clear hover before layout repick: rightOver=%t rightEnter=%d rightLeave=%d occVisible=%t",
+					rightOverAfterCover, rightEnter.Load(), rightLeave.Load(), occ3&windowOcclusionVisible != 0)}
+				return
+			}
+		} else {
+			time.Sleep(100 * time.Millisecond)
+		}
 		_, rightOverAfterCover, _, _, occ3 := readState()
 		t.Logf("stage3a (right after cover, before layout repick): rightOver=%t rightEnter=%d rightLeave=%d occVisible=%t",
 			rightOverAfterCover, rightEnter.Load(), rightLeave.Load(), occ3&windowOcclusionVisible != 0)
 
-		// Background layout repick while covered must clear prior hover.
-		triggerLayoutRepick(3, nil)
+		// Background layout repick while covered must keep/clear hover without re-entering.
+		enterBefore3b := rightEnter.Load()
+		if err := triggerLayoutRepick(3, nil); err != nil {
+			done <- outcome{err: fmt.Errorf("stage3b: %w", err)}
+			return
+		}
 		_, rightOver, _, appActive, _ = readState()
 		enterAfterCover := rightEnter.Load()
 		t.Logf("stage3b (after 1st covered layout repick): activeA=%t rightOver=%t rightEnter=%d rightLeave=%d",
 			appActive, rightOver, enterAfterCover, rightLeave.Load())
-		if rightOver || rightLeave.Load() < 1 {
-			done <- outcome{err: fmt.Errorf("stage3b covered pointer stayed hovered after layout repick (rightOver=%t rightEnter=%d rightLeave=%d)",
-				rightOver, enterAfterCover, rightLeave.Load())}
+		if rightOver || rightLeave.Load() < 1 || enterAfterCover != enterBefore3b {
+			done <- outcome{err: fmt.Errorf("stage3b covered pointer stayed hovered or re-entered after layout repick (rightOver=%t rightEnter=%d want=%d rightLeave=%d)",
+				rightOver, enterAfterCover, enterBefore3b, rightLeave.Load())}
 			return
 		}
 
 		// Mounting a brand-new hoverable view + repeated background layout updates under the covered pointer
 		// must NOT falsely trigger OnMouseEnter on either right or fresh.
 		showFresh := true
-		triggerLayoutRepick(4, &showFresh)
-		triggerLayoutRepick(5, nil)
+		if err := triggerLayoutRepick(4, &showFresh); err != nil {
+			done <- outcome{err: fmt.Errorf("stage3c mount fresh: %w", err)}
+			return
+		}
+		if err := triggerLayoutRepick(5, nil); err != nil {
+			done <- outcome{err: fmt.Errorf("stage3c repeat repick: %w", err)}
+			return
+		}
+		var freshMounted, freshCoversPointer bool
+		onMainSync(func() {
+			for _, v := range surf.views {
+				if v != nil && v.framed && v.viewProps().TestID == "fresh" {
+					freshMounted = true
+					freshCoversPointer = covers(v, surf.hitAt(pointerWinLoc))
+					break
+				}
+			}
+		})
+		if !freshMounted || !freshCoversPointer {
+			done <- outcome{err: fmt.Errorf("stage3c fresh view did not mount under pointer: mounted=%t coversPointer=%t",
+				freshMounted, freshCoversPointer)}
+			return
+		}
 		_, rightOver, freshOver, appActive, _ := readState()
 		t.Logf("stage3c (fresh view + repeated covered repicks): activeA=%t rightOver=%t freshOver=%t rightEnter=%d(want %d) freshEnter=%d(want 0)",
 			appActive, rightOver, freshOver, rightEnter.Load(), enterAfterCover, freshEnter.Load())
@@ -754,13 +827,32 @@ func runCoveredHoverTargetProcess(t *testing.T) {
 				frontWinAt(mouseScreen), winA)}
 			return
 		}
-		time.Sleep(120 * time.Millisecond)
+		if liveMouse {
+			if !waitUntil(2*time.Second, func() bool {
+				_, rOver, fOver, _, _ := readState()
+				return rOver && fOver && rightEnter.Load() > enterAfterCover && freshEnter.Load() >= 1
+			}) {
+				_, overAuto, freshAuto, activeAuto, _ := readState()
+				done <- outcome{err: fmt.Errorf("stage4a liveMouse uncover did not auto-restore hover before layout repick: activeA=%t autoRight=%t autoFresh=%t rightEnter=%d(afterCover=%d) freshEnter=%d",
+					activeAuto, overAuto, freshAuto, rightEnter.Load(), enterAfterCover, freshEnter.Load())}
+				return
+			}
+		} else {
+			time.Sleep(120 * time.Millisecond)
+		}
 		_, overAuto, freshAuto, activeAuto, _ := readState()
 		t.Logf("stage4a (after uncover, before layout repick / mouse move): activeA=%t autoRight=%t autoFresh=%t rightEnter=%d freshEnter=%d",
 			activeAuto, overAuto, freshAuto, rightEnter.Load(), freshEnter.Load())
+		if liveMouse && activeAuto {
+			done <- outcome{err: errors.New("stage4a auto hover recovery stole focus back to Process A")}
+			return
+		}
 
-		// Trigger a layout repick while uncovered (Process A still unfocused): both right and fresh recover hover without stealing focus.
-		triggerLayoutRepick(6, nil)
+		// Trigger a layout repick while uncovered (Process A still unfocused): both right and fresh stay/recover hovered without stealing focus.
+		if err := triggerLayoutRepick(6, nil); err != nil {
+			done <- outcome{err: fmt.Errorf("stage4b: %w", err)}
+			return
+		}
 		_, rightOver, freshOver, appActive, _ = readState()
 		t.Logf("stage4b (after uncover + layout repick): activeA=%t rightOver=%t freshOver=%t rightEnter=%d freshEnter=%d",
 			appActive, rightOver, freshOver, rightEnter.Load(), freshEnter.Load())
