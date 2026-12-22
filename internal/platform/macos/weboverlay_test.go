@@ -189,6 +189,7 @@ func TestWebViewUnderOverlayPickAndTracking(t *testing.T) {
 		// 4. Overlay closes under a resting pointer at (75, 100) (pickHere): pick sets webOver and sends both mouseEntered: and mouseMoved: at coveredPt so the page restores :hover and its cursor without a move.
 		overlayV.setNativeHidden(true)
 		p := coveredPt
+		s.test = &testWindow{}
 		s.testPointer = &p
 		s.pickHere()
 		if s.webOver != webV {

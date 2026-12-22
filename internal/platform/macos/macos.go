@@ -4967,6 +4967,9 @@ func (s *surface) pick(loc apple.CGPoint, always, moving bool) {
 		return
 	}
 	hit := s.hitAt(loc)
+	if hit != 0 && !moving && !s.windowVisibleAt(loc) {
+		hit = 0
+	}
 	s.pickHit(hit, up, loc, always, moving)
 }
 
@@ -5193,6 +5196,43 @@ func (s *surface) windowMouseLocation() apple.CGPoint {
 		return *s.testPointer
 	}
 	return objc.Send[apple.CGPoint](s.window, sel("mouseLocationOutsideOfEventStream"))
+}
+
+var windowNumberAtPoint = func(point apple.CGPoint, below int) int {
+	return objc.Send[int](objc.ID(apple.Class("NSWindow")),
+		sel("windowNumberAtPoint:belowWindowWithWindowNumber:"), point, below)
+}
+
+// windowVisibleAt reports whether one of the surface's visible windows is the
+// frontmost window taking the pointer at loc, a point in s.window. Scripted
+// test hosts drive their own pointer independent of desktop window z-order.
+func (s *surface) windowVisibleAt(loc apple.CGPoint) bool {
+	if s.test != nil {
+		return true
+	}
+	if s.window == 0 || !objc.Send[bool](s.window, sel("isVisible")) ||
+		objc.Send[bool](s.window, sel("isMiniaturized")) || objc.Send[bool](nsApp(), sel("isHidden")) {
+		return false
+	}
+	point := objc.Send[apple.CGPoint](s.window, sel("convertPointToScreen:"), loc)
+	return s.ownsWindowNumber(windowNumberAtPoint(point, 0))
+}
+
+// ownsWindowNumber reports whether number belongs to s.window or one of its
+// open overlay panels.
+func (s *surface) ownsWindowNumber(number int) bool {
+	if number <= 0 {
+		return false
+	}
+	if s.window != 0 && objc.Send[int](s.window, sel("windowNumber")) == number {
+		return true
+	}
+	for _, p := range overlayPanels {
+		if p.s == s && p.panel != 0 && objc.Send[int](p.panel, sel("windowNumber")) == number {
+			return true
+		}
+	}
+	return false
 }
 
 // later runs fn on the main thread after d, unless the surface closed.
@@ -5475,6 +5515,9 @@ func mouseEntered(self objc.ID, _ objc.SEL, event objc.ID) {
 	}
 	if event != 0 && v.surface.kind == driver.SurfacePanel {
 		v.surface.repickPanel()
+		return
+	}
+	if event != 0 && v.surface.window != 0 && !v.surface.windowVisibleAt(eventLocation(event)) {
 		return
 	}
 	v.surface.inside[v] = struct{}{}
