@@ -311,3 +311,80 @@ func TestMouseUpAfterHeldViewDeleted(t *testing.T) {
 		}
 	})
 }
+
+func TestDeferredOverlayPressOutside(t *testing.T) {
+	onMain(func() {
+		loadAppKit()
+		pool := objc.ID(apple.Class("NSAutoreleasePool")).Send(selNew)
+		defer pool.Send(sel("drain"))
+		window := newTestNSWindow()
+		defer window.Send(selRelease)
+		defer window.Send(sel("close"))
+		s := newSurface(Options{Width: 200, Height: 100}, false)
+		defer func() {
+			s.close()
+			delete(views, s.native)
+			s.native.Send(selRelease)
+		}()
+		var heard []driver.NodeID
+		s.engine = engine.Start(actionEngine{}, func(*core.Scope) core.Node { return core.View{} }, engine.Options{Event: func(_ uint32, e driver.Event) {
+			if e.Kind == driver.EventPressOutside {
+				heard = append(heard, e.ID)
+			}
+		}})
+		s.window = window
+		window.Send(sel("setContentView:"), s.native)
+		s.env.Lifecycle = driver.LifecycleInactive
+		root := s.create(driver.KindView, 1)
+		first, second := s.create(driver.KindView, 2), s.create(driver.KindView, 3)
+		s.views, s.root = []*view{nil, root, first, second}, 1
+		s.native.Send(selAddSubview, root.native)
+		for _, v := range []*view{first, second} {
+			v.up = root
+			v.props = &driver.ViewProps{BeyondWindow: true}
+			s.beyondCount++
+			root.childHost().Send(selAddSubview, v.native)
+		}
+		s.syncOverlayPanels()
+		if len(overlayMonitors) != 0 {
+			t.Fatal("overlays without listeners started monitoring the pointer")
+		}
+		const outside = 1 << driver.EventPressOutside
+		first.setEvents(outside)
+		second.setEvents(outside)
+		s.syncOverlayPanels()
+		s.syncOverlayPanels()
+		if len(overlayMonitors) == 0 {
+			t.Error("no monitor for a press in another app")
+		}
+		pressedBeyond(window)
+		if len(heard) != 0 {
+			t.Fatalf("the surface's own press was reported as outside: %v", heard)
+		}
+		pressedBeyond(0)
+		if len(heard) != 2 || heard[0] != first.id || heard[1] != second.id {
+			t.Fatalf("another app's press reached %v, want each waiting overlay once", heard)
+		}
+		if overlayPanelOf(first) != nil || overlayPanelOf(second) != nil {
+			t.Fatal("a press promoted a waiting overlay")
+		}
+		first.setEvents(0)
+		s.syncOverlayPanels()
+		heard = nil
+		pressedBeyond(0)
+		if len(heard) != 1 || heard[0] != second.id {
+			t.Fatalf("next press reached %v, want only the remaining listener", heard)
+		}
+		s.delete(second, false)
+		s.syncOverlayPanels()
+		if len(overlayMonitors) != 0 {
+			t.Fatal("monitor survived the last listener")
+		}
+		first.setEvents(outside)
+		s.syncOverlayPanels()
+		s.close()
+		if len(overlayMonitors) != 0 {
+			t.Fatal("monitor survived the window")
+		}
+	})
+}

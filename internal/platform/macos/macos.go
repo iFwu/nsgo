@@ -4749,11 +4749,6 @@ func (s *surface) tracksAppActivation() bool {
 	return s.ownWindow() && s.test == nil
 }
 
-// backgroundWindow reports whether the window's app is not the active one: hovers still follow the pointer there, but no overlay takes a panel of its own.
-func (s *surface) backgroundWindow() bool {
-	return s.tracksAppActivation() && s.env.Lifecycle != driver.LifecycleActive
-}
-
 // pick follows what is under the mouse at loc, a point of the window: the views hovered and the cursor. AppKit's tracking areas and cursor rects would find a view through the overlays above it; the hit test does not. moving is true when AppKit is about to deliver the mouse move itself.
 func (s *surface) pick(loc apple.CGPoint, always, moving bool) {
 	up := objc.ID(apple.Msg(s.native, selSuperview))
