@@ -1458,10 +1458,8 @@ func (p *prepared) layout(size driver.Size) *Layout {
 		case driver.EllipsizeMiddle:
 			kind = truncateMiddle
 		}
-		token := ellipsisToken(rest, p.style)
-		l.truncated = ctLineCreateTruncatedLine(line, max(float64(size.Width)-lead, 0), kind, token)
+		l.truncated = truncatedLine(line, rest, max(float64(size.Width)-lead, 0), kind, p.style)
 		l.ellipsized = l.truncated != 0
-		Release(token)
 		Release(line)
 	}
 	Release(rest)
@@ -1491,13 +1489,62 @@ const (
 	truncateMiddle = 2
 )
 
-// ellipsisToken returns a line of "…" in the attributes str starts with, falling back to base when str starts in a hidden span.
-func ellipsisToken(str uintptr, base driver.TextStyle) uintptr {
+// CoreText gives the token run the range it replaced. As in
+// driver.AttributedText.Cut, style the ellipsis like its first character.
+func truncatedLine(line, str uintptr, width float64, kind uint32, base driver.TextStyle) uintptr {
+	n := cfAttributedStringLength(str)
+	var shown uintptr
+	var reserved float64
+	for at := 0; ; {
+		var span cfRange
+		attrs := cfAttributedStringAttrsAt(str, at, &span)
+		token := ellipsisToken(attrs, base)
+		limit := width
+		sameCut := false
+		if shown != 0 {
+			// A wider token can move the cut into another span. Keep the
+			// room it needed so a narrower one cannot move it back.
+			w := ctLineGetTypographicBounds(token, nil, nil, nil)
+			if w <= reserved {
+				limit -= reserved - w
+				sameCut = true
+			}
+			reserved = w
+		}
+		next := ctLineCreateTruncatedLine(line, limit, kind, token)
+		Release(token)
+		if next == 0 {
+			return shown
+		}
+		Release(shown)
+		shown = next
+		if kind == truncateStart || span.Length == n || sameCut {
+			return shown
+		}
+		cut := ellipsisIndex(shown)
+		if cut < 0 || cut >= n || cut >= span.Location && cut < span.Location+span.Length {
+			return shown
+		}
+		at = cut
+	}
+}
+
+func ellipsisIndex(line uintptr) int {
+	runs := ctLineGetGlyphRuns(line)
+	for i := range cfArrayGetCount(runs) {
+		run := cfArrayGetValueAtIndex(runs, i)
+		if cfDictionaryGetValue(ctRunGetAttributes(run), attrTruncToken) != 0 {
+			return ctRunGetStringRange(run).Location
+		}
+	}
+	return -1
+}
+
+func ellipsisToken(attrs uintptr, base driver.TextStyle) uintptr {
 	text := CFString("…")
 	defer Release(text)
-	attrs := cfAttributedStringAttrsAt(str, 0, nil)
-	if cfDictionaryGetValue(attrs, attrHidden) != 0 {
-		a := attributes(attrsKey{st: driver.TextStyleKeyOf(base)}, base)
+	if cfDictionaryGetValue(attrs, attrHidden) != 0 || cfDictionaryGetValue(attrs, attrRunDelegate) != 0 {
+		a := spanAttributes(base)
 		defer Release(a)
 		attrs = a
 	}
