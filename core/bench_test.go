@@ -60,6 +60,33 @@ func BenchmarkViewTick(b *testing.B) {
 	commitEach(b, tree, func(i int) { tick.Set(i + 1) })
 }
 
+// BenchmarkBackHandlerTick changes one view next to a list of static rows
+// in a window that handles back.
+func BenchmarkBackHandlerTick(b *testing.B) {
+	for _, rows := range []int{80, 800} {
+		b.Run(fmt.Sprint(rows), func(b *testing.B) {
+			var tick *Signal[bool]
+			tree := benchTree(b, Size{Width: 400, Height: 800}, func(cx *Scope) Node {
+				cx.OnBackPress(func() bool { return true })
+				tick = NewSignal(cx, false)
+				kids := []Node{View{StyleFunc: func() Style {
+					if tick.Get() {
+						return Style{Background: RGB(0x3366ff)}
+					}
+					return Style{}
+				}}}
+				for range rows {
+					kids = append(kids, Func(func(*Scope) Node {
+						return View{Children: []Node{Text{Content: "row"}}}
+					}))
+				}
+				return View{Children: kids}
+			})
+			commitEach(b, tree, func(i int) { tick.Set(i%2 == 0) })
+		})
+	}
+}
+
 // BenchmarkWindowMove reports a new window frame before each commit over trees of static rows, as a window drag does: its cost stays the same whatever the tree holds (#178).
 func BenchmarkWindowMove(b *testing.B) {
 	for _, rows := range []int{300, 3000} {
