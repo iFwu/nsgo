@@ -477,6 +477,15 @@ func TestBackPreviewPassesOverAHandlerThatTakesNoBack(t *testing.T) {
 	}
 }
 
+func historyItem(b *driver.MountBatch) (driver.MountItem, bool) {
+	for _, it := range b.Items {
+		if it.Kind == driver.ItemHistory {
+			return it, true
+		}
+	}
+	return driver.MountItem{}, false
+}
+
 func TestBackOptionsTakesReportsItemHistory(t *testing.T) {
 	var takes *Signal[bool]
 	h := newPhone(t, phone, func(cx *Scope) Node {
@@ -491,14 +500,6 @@ func TestBackOptionsTakesReportsItemHistory(t *testing.T) {
 			return "root"
 		}}
 	})
-	historyItem := func(b *driver.MountBatch) (driver.MountItem, bool) {
-		for _, it := range b.Items {
-			if it.Kind == driver.ItemHistory {
-				return it, true
-			}
-		}
-		return driver.MountItem{}, false
-	}
 	if it, ok := historyItem(h.commit()); ok {
 		t.Fatalf("initial commit with Takes=false sent ItemHistory %+v, want none", it)
 	}
@@ -510,6 +511,45 @@ func TestBackOptionsTakesReportsItemHistory(t *testing.T) {
 	if it, ok := historyItem(h.commit()); !ok || it.BackTaken {
 		t.Fatalf("after Takes=false: ok=%v BackTaken=%v, want false", ok, it.BackTaken)
 	}
+}
+
+func TestBackHistoryFollowsShownHandlers(t *testing.T) {
+	var hide, place *Signal[bool]
+	h := newPhone(t, phone, func(cx *Scope) Node {
+		hide, place = NewSignal(cx, false), NewSignal(cx, true)
+		held := NewHolder(cx, func(cx *Scope) Node {
+			cx.OnBackPress(func() bool { return true })
+			return Func(func(*Scope) Node { return Text{Content: "held"} })
+		})
+		return View{Children: []Node{
+			Func(func(cx *Scope) Node {
+				cx.OnBackPress(func() bool { return true })
+				return View{StyleFunc: func() Style {
+					if hide.Get() {
+						return Style{Display: DisplayNone}
+					}
+					return Style{}
+				}}
+			}),
+			Show{When: place.Get, Then: func(*Scope) Node { return held.Place() }},
+		}}
+	})
+	check := func(want bool) {
+		t.Helper()
+		if it, ok := historyItem(h.commit()); !ok || it.BackTaken != want {
+			t.Fatalf("ItemHistory: ok=%v BackTaken=%v, want %v", ok, it.BackTaken, want)
+		}
+	}
+	check(true)
+	hide.Set(true)
+	place.Set(false)
+	check(false)
+	place.Set(true)
+	check(true)
+	place.Set(false)
+	check(false)
+	hide.Set(false)
+	check(true)
 }
 
 func TestScreenHeaderSystemItem(t *testing.T) {

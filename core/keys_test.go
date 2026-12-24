@@ -1690,7 +1690,7 @@ func TestKeyPlacesOfMatchesKeyPlaces(t *testing.T) {
 			for s := o; s != nil; s = s.parent {
 				mark(s)
 			}
-			some := h.tree.keyPlacesOf(round)
+			some := h.tree.keyPlacesOf(round, nil)
 			for _, over := range []bool{false, true} {
 				if got, want := some.shows(o, over), all.shows(o, over); got != want {
 					t.Fatalf("%s: shows(overModals %v) = %v, want %v", state, over, got, want)
@@ -1698,6 +1698,9 @@ func TestKeyPlacesOfMatchesKeyPlaces(t *testing.T) {
 			}
 			if some.modal != all.modal {
 				t.Fatalf("%s: modal = %v, want %v", state, some.modal, all.modal)
+			}
+			if got, want := h.tree.keyPlacesOf(round, o).shows(o, true), all.shows(o, true); got != want {
+				t.Fatalf("%s: back handler shown = %v, want %v", state, got, want)
 			}
 		}
 	}

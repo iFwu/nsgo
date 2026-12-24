@@ -707,7 +707,7 @@ func (t *Tree) backTaken() bool {
 					mark(s)
 				}
 			}
-			places = t.keyPlacesOf(round)
+			places = t.keyPlacesOf(round, b.owner)
 		}
 		if places.shows(b.owner, true) {
 			return true
