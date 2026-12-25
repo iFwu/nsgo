@@ -420,7 +420,7 @@ type rv struct {
 	// dragX, dragY.
 	dragging             bool
 	dragX, dragY         float64
-	compID               int
+	compID               uint64
 	content, vs, sinkRef *core.Ref
 	viewport             *core.Signal[core.Size]
 	scrollY              *core.Signal[core.Points]

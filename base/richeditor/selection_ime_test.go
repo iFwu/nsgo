@@ -3,6 +3,7 @@ package richeditor_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/base/richeditor"
 	"github.com/nsgo-dev/nsgo/core"
@@ -419,4 +420,282 @@ func TestHiddenSinkClipsOverflow(t *testing.T) {
 	if !sink.Style.Clip {
 		t.Fatal("expected hidden sink Style.Clip=true (Overflow: core.Hidden)")
 	}
+}
+
+func TestIMECompositionOverTypedSelectionPreservesUndo(t *testing.T) {
+	newEmpty := func(t *testing.T, delay time.Duration) *richeditor.Session {
+		t.Helper()
+		s, err := richeditor.NewSession(richeditor.SessionConfig{
+			Extensions: richeditor.StarterKit(richeditor.StarterOptions{
+				History: richeditor.HistoryOptions{NewGroupDelay: delay},
+			}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	undo := func(app *nsgotest.App, s *richeditor.Session) bool {
+		var ok bool
+		app.Post(func() { ok = s.Run(richeditor.Undo) })
+		app.Settle()
+		return ok
+	}
+	redo := func(app *nsgotest.App, s *richeditor.Session) bool {
+		var ok bool
+		app.Post(func() { ok = s.Run(richeditor.Redo) })
+		app.Settle()
+		return ok
+	}
+
+	t.Run("typed AllSelection cancel restores draft on Undo", func(t *testing.T) {
+		s := newEmpty(t, 0)
+		app := nsgotest.Start(t, view(s, func(v *richeditor.View) {
+			v.Label = "Editor"
+			v.AutoFocus = true
+		}), desktop())
+		app.Settle()
+
+		app.Type("role:textbox", "你好")
+		app.Settle()
+		if got := s.Text(); got != "你好" {
+			t.Fatalf("after type text = %q, want %q", got, "你好")
+		}
+
+		app.Key("meta+a")
+		app.Settle()
+		app.Compose("role:textbox", "ni")
+		app.Settle()
+		app.Compose("role:textbox", "")
+		app.Settle()
+
+		if got := s.Text(); got != "" {
+			t.Fatalf("after cancel text = %q, want empty", got)
+		}
+		if got := richeditor.UndoDepth(s.State()); got != 2 {
+			t.Fatalf("after cancel UndoDepth = %d, want 2 (type + selection delete)", got)
+		}
+		if !undo(app, s) || s.Text() != "你好" {
+			t.Fatalf("after Undo text = %q (depth=%d), want %q", s.Text(), richeditor.UndoDepth(s.State()), "你好")
+		}
+		if _, ok := s.State().Selection.(*richeditor.AllSelection); !ok {
+			t.Fatalf("after Undo selection = %T, want *AllSelection", s.State().Selection)
+		}
+		if !redo(app, s) || s.Text() != "" {
+			t.Fatalf("after Redo text = %q, want empty", s.Text())
+		}
+		if !undo(app, s) || !undo(app, s) || s.Text() != "" || richeditor.UndoDepth(s.State()) != 0 {
+			t.Fatalf("after two Undos text = %q depth=%d, want empty depth 0", s.Text(), richeditor.UndoDepth(s.State()))
+		}
+	})
+
+	t.Run("typed AllSelection commit keeps single-step Undo to prior draft", func(t *testing.T) {
+		s := newEmpty(t, 0)
+		app := nsgotest.Start(t, view(s, func(v *richeditor.View) {
+			v.Label = "Editor"
+			v.AutoFocus = true
+		}), desktop())
+		app.Settle()
+
+		app.Type("role:textbox", "你好")
+		app.Settle()
+		app.Key("meta+a")
+		app.Settle()
+		app.Compose("role:textbox", "shijie")
+		app.Settle()
+		app.Commit("role:textbox", "世界")
+		app.Settle()
+
+		if got := s.Text(); got != "世界" {
+			t.Fatalf("after commit text = %q, want %q", got, "世界")
+		}
+		if got := richeditor.UndoDepth(s.State()); got != 2 {
+			t.Fatalf("after commit UndoDepth = %d, want 2 (type + atomic replacement)", got)
+		}
+		if !undo(app, s) || s.Text() != "你好" {
+			t.Fatalf("first Undo text = %q, want %q", s.Text(), "你好")
+		}
+		if _, ok := s.State().Selection.(*richeditor.AllSelection); !ok {
+			t.Fatalf("first Undo selection = %T, want *AllSelection", s.State().Selection)
+		}
+		if !redo(app, s) || s.Text() != "世界" {
+			t.Fatalf("Redo text = %q, want %q", s.Text(), "世界")
+		}
+		if !undo(app, s) || !undo(app, s) || s.Text() != "" {
+			t.Fatalf("second Undo text = %q, want empty", s.Text())
+		}
+	})
+
+	t.Run("pasted AllSelection cancel restores draft on Undo", func(t *testing.T) {
+		s := newEmpty(t, 0)
+		app := nsgotest.Start(t, view(s, func(v *richeditor.View) {
+			v.Label = "Editor"
+			v.AutoFocus = true
+		}), desktop())
+		app.Settle()
+
+		app.Post(func() { s.Paste("你好", "") })
+		app.Settle()
+		app.Key("meta+a")
+		app.Settle()
+		app.Compose("role:textbox", "ni")
+		app.Settle()
+		app.Compose("role:textbox", "")
+		app.Settle()
+
+		if got := richeditor.UndoDepth(s.State()); got != 2 {
+			t.Fatalf("after paste+cancel UndoDepth = %d, want 2", got)
+		}
+		if !undo(app, s) || s.Text() != "你好" {
+			t.Fatalf("after Undo text = %q, want %q", s.Text(), "你好")
+		}
+		if !redo(app, s) || s.Text() != "" {
+			t.Fatalf("after Redo text = %q, want empty", s.Text())
+		}
+	})
+
+	t.Run("typed partial TextSelection cancel and commit preserve prior draft", func(t *testing.T) {
+		s := newEmpty(t, 0)
+		app := nsgotest.Start(t, view(s, func(v *richeditor.View) {
+			v.Label = "Editor"
+			v.AutoFocus = true
+		}), desktop())
+		app.Settle()
+
+		app.Type("role:textbox", "hello world")
+		app.Settle()
+		app.Post(func() {
+			st := s.State()
+			s.Dispatch(st.Tr().SetSelection(richeditor.TextSelectionAt(st.Doc, 7, 12)))
+		})
+		app.Settle()
+
+		app.Compose("role:textbox", "ni")
+		app.Settle()
+		app.Compose("role:textbox", "")
+		app.Settle()
+
+		if got := s.Text(); got != "hello " {
+			t.Fatalf("after partial cancel text = %q, want %q", got, "hello ")
+		}
+		if !undo(app, s) || s.Text() != "hello world" {
+			t.Fatalf("after partial cancel Undo text = %q, want %q", s.Text(), "hello world")
+		}
+
+		// Commit replacement over partial selection must also undo back to "hello world" in one step.
+		app.Compose("role:textbox", "shijie")
+		app.Settle()
+		app.Commit("role:textbox", "世界")
+		app.Settle()
+		if got := s.Text(); got != "hello 世界" {
+			t.Fatalf("after partial commit text = %q, want %q", got, "hello 世界")
+		}
+		if !undo(app, s) || s.Text() != "hello world" {
+			t.Fatalf("first Undo after partial commit text = %q, want %q", s.Text(), "hello world")
+		}
+		if !undo(app, s) || s.Text() != "" {
+			t.Fatalf("second Undo after partial commit text = %q, want empty", s.Text())
+		}
+	})
+
+	t.Run("remounted View across device switch preserves Undo after NewGroupDelay", func(t *testing.T) {
+		const delay = 40 * time.Millisecond
+		sA := newEmpty(t, delay)
+		sB := newEmpty(t, delay)
+		var device *core.Signal[string]
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			device = core.NewSignal(cx, "A")
+			return core.Dynamic(func(cx *core.Scope) core.Node {
+				s := sA
+				if device.Get() == "B" {
+					s = sB
+				}
+				return richeditor.View{
+					Editor:    s,
+					Label:     "Editor",
+					AutoFocus: true,
+					Style:     core.Style{Width: core.Pt(500), Height: core.Pt(300)},
+				}
+			})
+		}, desktop())
+		app.Settle()
+
+		// Initial IME commit on View A (compID=1 on old per-view counter).
+		app.Compose("role:textbox", "nihao")
+		app.Settle()
+		app.Commit("role:textbox", "你好")
+		app.Settle()
+		if got := sA.Text(); got != "你好" || richeditor.UndoDepth(sA.State()) != 1 {
+			t.Fatalf("initial commit on A: text=%q depth=%d", got, richeditor.UndoDepth(sA.State()))
+		}
+
+		switchDevice := func(to string) {
+			app.Post(func() { device.Set(to) })
+			app.Settle()
+		}
+
+		// Switch A -> B, wait past NewGroupDelay, return to A (fresh View on same Session).
+		switchDevice("B")
+		time.Sleep(delay + 25*time.Millisecond)
+		switchDevice("A")
+
+		// Cancel over AllSelection on remounted View must not merge into prior IME commit.
+		app.Key("meta+a")
+		app.Settle()
+		app.Compose("role:textbox", "shi")
+		app.Settle()
+		app.Compose("role:textbox", "")
+		app.Settle()
+		if got := richeditor.UndoDepth(sA.State()); got != 2 {
+			t.Fatalf("after device-switch cancel UndoDepth = %d, want 2", got)
+		}
+		if !undo(app, sA) || sA.Text() != "你好" {
+			t.Fatalf("after device-switch cancel Undo text = %q, want %q", sA.Text(), "你好")
+		}
+		if !redo(app, sA) || sA.Text() != "" {
+			t.Fatalf("after device-switch cancel Redo text = %q, want empty", sA.Text())
+		}
+		if !undo(app, sA) || sA.Text() != "你好" {
+			t.Fatalf("re-undo text = %q, want %q", sA.Text(), "你好")
+		}
+
+		// Commit over AllSelection on remounted View must undo back to "你好" in one step.
+		switchDevice("B")
+		time.Sleep(delay + 25*time.Millisecond)
+		switchDevice("A")
+		app.Key("meta+a")
+		app.Settle()
+		app.Compose("role:textbox", "shijie")
+		app.Settle()
+		app.Commit("role:textbox", "世界")
+		app.Settle()
+		if got := richeditor.UndoDepth(sA.State()); got != 2 {
+			t.Fatalf("after device-switch commit UndoDepth = %d, want 2", got)
+		}
+		if !undo(app, sA) || sA.Text() != "你好" {
+			t.Fatalf("after device-switch commit Undo text = %q, want %q", sA.Text(), "你好")
+		}
+
+		// Remounted View appending via IME after NewGroupDelay (no selection) must not collide on compID.
+		app.Post(func() {
+			sA.Dispatch(sA.State().Tr().SetSelection(richeditor.SelectionAtEnd(sA.State().Doc)))
+		})
+		app.Settle()
+		switchDevice("B")
+		time.Sleep(delay + 25*time.Millisecond)
+		switchDevice("A")
+		app.Compose("role:textbox", "ma")
+		app.Settle()
+		app.Commit("role:textbox", "吗")
+		app.Settle()
+		if got := sA.Text(); got != "你好吗" {
+			t.Fatalf("after device-switch append text = %q, want %q", got, "你好吗")
+		}
+		if got := richeditor.UndoDepth(sA.State()); got != 2 {
+			t.Fatalf("after device-switch append UndoDepth = %d, want 2 (compID must not collide across remounts)", got)
+		}
+		if !undo(app, sA) || sA.Text() != "你好" {
+			t.Fatalf("after device-switch append Undo text = %q, want %q", sA.Text(), "你好")
+		}
+	})
 }
