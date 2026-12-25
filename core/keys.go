@@ -816,7 +816,7 @@ const (
 
 // keyPlaces finds where the owners of the views show. A view shows when the root view holds it, through the places of Holders, and neither it nor a view around it is DisplayNone (a stack's screen below the top, a Suspense's waiting content) or a modal dismissed. A region, such as an Each's row, shows unless all it holds is hidden. A modal covers what shows outside it; nothing covers the topmost modal, nor a Topmost overlay of a host from the root view to it, which shows above that host's modals.
 func (t *Tree) keyPlaces() *keyPlaces {
-	return t.keyPlacesOf(0)
+	return t.keyPlacesOf(0, nil)
 }
 
 // markKeyPlaces starts a round of keyPlacesOf that reads only the scopes
@@ -828,16 +828,68 @@ func (t *Tree) markKeyPlaces() (round uint64, mark func(*Scope)) {
 }
 
 // keyPlacesOf is keyPlaces read for the owners marked for round (see
-// markKeyPlaces), or for every owner when round is 0: the same walk,
-// recording no other owner, so a question about a few owners, such as
-// backTaken's on every commit, costs no map entry or lookup per owner of
-// the tree. shows answers as keyPlaces' does for an owner whose scope and
-// every scope around it are marked.
-func (t *Tree) keyPlacesOf(round uint64) *keyPlaces {
+// markKeyPlaces), or for every owner when round is 0. Mark the scopes
+// around each owner too, as shows looks through them.
+//
+// For backTaken, one shown view or region of back itself settles
+// shows(back, true). Only on a miss does the caller need the places
+// of the other owners.
+func (t *Tree) keyPlacesOf(round uint64, back *Scope) *keyPlaces {
 	p := &keyPlaces{of: make(map[*Scope]keyPlace)}
 	wants := func(s *Scope) bool {
 		return s != nil && (round == 0 || s.keyMark == round)
 	}
+	hosts := []*node{t.view}
+	for top := topModal(t.view); top != nil; top = topModal(top) {
+		hosts = append(hosts, top)
+	}
+	top := hosts[len(hosts)-1]
+	p.modal = len(hosts) > 1
+	found := false
+	// walk reports whether n shows.
+	var walk func(n *node, above, inBack bool) bool
+	walk = func(n *node, above, inBack bool) bool {
+		if n.deleted || n.style.Display == DisplayNone || n.hoist != nil && n.hoist.dismissed || n.screen != nil && n.screen.under {
+			return false
+		}
+		if n == top || n.hoist != nil && n.hoist.topmost() && slices.Contains(hosts, n.hoist.host) {
+			above = true
+		}
+		// A view shows on its own. Inside back's region, the first shown
+		// child settles the region too. An empty region still shows.
+		inBack = inBack || back != nil && n.owner == back
+		hidden, shown := false, n.kind != 0
+		for _, c := range n.children {
+			if found || inBack && shown {
+				break
+			}
+			if walk(c, above, inBack) {
+				shown = true
+			} else if !c.deleted {
+				hidden = true
+			}
+		}
+		if hidden && !shown {
+			return false
+		}
+		if wants(n.owner) {
+			f := p.of[n.owner] | ownsView | viewShown
+			if !above {
+				f |= viewCovered
+			}
+			p.of[n.owner] = f
+			if n.owner == back {
+				found = true
+			}
+		}
+		return true
+	}
+	walk(t.view, len(hosts) == 1, false)
+	if found {
+		return p
+	}
+	// A hidden or detached view stops its owner from inheriting a
+	// visible ancestor's place, even when the view is only a region.
 	for _, n := range t.nodes {
 		if n != nil && !n.deleted && wants(n.owner) {
 			p.of[n.owner] |= ownsView
@@ -848,43 +900,6 @@ func (t *Tree) keyPlacesOf(round uint64) *keyPlaces {
 			p.of[n.owner] |= ownsView
 		}
 	}
-	hosts := []*node{t.view}
-	for top := topModal(t.view); top != nil; top = topModal(top) {
-		hosts = append(hosts, top)
-	}
-	top := hosts[len(hosts)-1]
-	p.modal = len(hosts) > 1
-	// walk reports whether n shows.
-	var walk func(n *node, above bool) bool
-	walk = func(n *node, above bool) bool {
-		if n.deleted || n.style.Display == DisplayNone || n.hoist != nil && n.hoist.dismissed || n.screen != nil && n.screen.under {
-			return false
-		}
-		if n == top || n.hoist != nil && n.hoist.topmost() && slices.Contains(hosts, n.hoist.host) {
-			above = true
-		}
-		hidden, shown := false, false
-		for _, c := range n.children {
-			if walk(c, above) {
-				shown = true
-			} else if !c.deleted {
-				hidden = true
-			}
-		}
-		// A region is no view: it is hidden with its content, as an Each's row is whose screen another covers.
-		if n.kind == 0 && hidden && !shown {
-			return false
-		}
-		if wants(n.owner) {
-			f := p.of[n.owner] | ownsView | viewShown
-			if !above {
-				f |= viewCovered
-			}
-			p.of[n.owner] = f
-		}
-		return true
-	}
-	walk(t.view, len(hosts) == 1)
 	return p
 }
 

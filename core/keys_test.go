@@ -1713,6 +1713,11 @@ func TestKeyPlacesOfMatchesKeyPlaces(t *testing.T) {
 				owners[n.owner] = true
 			}
 		}
+		for n := range h.tree.regions {
+			if n.owner != nil {
+				owners[n.owner] = true
+			}
+		}
 		if len(owners) < 4 {
 			t.Fatalf("%s: %d owners, want the fixture's", state, len(owners))
 		}
@@ -1721,7 +1726,7 @@ func TestKeyPlacesOfMatchesKeyPlaces(t *testing.T) {
 			for s := o; s != nil; s = s.parent {
 				mark(s)
 			}
-			some := h.tree.keyPlacesOf(round)
+			some := h.tree.keyPlacesOf(round, nil)
 			for _, over := range []bool{false, true} {
 				if got, want := some.shows(o, over), all.shows(o, over); got != want {
 					t.Fatalf("%s: shows(overModals %v) = %v, want %v", state, over, got, want)
@@ -1729,6 +1734,13 @@ func TestKeyPlacesOfMatchesKeyPlaces(t *testing.T) {
 			}
 			if some.modal != all.modal {
 				t.Fatalf("%s: modal = %v, want %v", state, some.modal, all.modal)
+			}
+			back := h.tree.keyPlacesOf(round, o)
+			if got, want := back.shows(o, true), all.shows(o, true); got != want {
+				t.Fatalf("%s: back handler shown = %v, want %v", state, got, want)
+			}
+			if back.modal != all.modal {
+				t.Fatalf("%s: back modal = %v, want %v", state, back.modal, all.modal)
 			}
 		}
 	}

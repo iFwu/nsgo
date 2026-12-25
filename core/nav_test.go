@@ -479,6 +479,15 @@ func TestBackPreviewPassesOverAHandlerThatTakesNoBack(t *testing.T) {
 	}
 }
 
+func historyItem(b *driver.MountBatch) (driver.MountItem, bool) {
+	for _, it := range b.Items {
+		if it.Kind == driver.ItemHistory {
+			return it, true
+		}
+	}
+	return driver.MountItem{}, false
+}
+
 func TestBackOptionsTakesReportsItemHistory(t *testing.T) {
 	var takes *Signal[bool]
 	h := newPhone(t, phone, func(cx *Scope) Node {
@@ -493,14 +502,6 @@ func TestBackOptionsTakesReportsItemHistory(t *testing.T) {
 			return "root"
 		}}
 	})
-	historyItem := func(b *driver.MountBatch) (driver.MountItem, bool) {
-		for _, it := range b.Items {
-			if it.Kind == driver.ItemHistory {
-				return it, true
-			}
-		}
-		return driver.MountItem{}, false
-	}
 	if it, ok := historyItem(h.commit()); ok {
 		t.Fatalf("initial commit with Takes=false sent ItemHistory %+v, want none", it)
 	}
@@ -512,6 +513,129 @@ func TestBackOptionsTakesReportsItemHistory(t *testing.T) {
 	if it, ok := historyItem(h.commit()); !ok || it.BackTaken {
 		t.Fatalf("after Takes=false: ok=%v BackTaken=%v, want false", ok, it.BackTaken)
 	}
+}
+
+func TestBackHistoryFollowsShownHandlers(t *testing.T) {
+	var hide, place *Signal[bool]
+	h := newPhone(t, phone, func(cx *Scope) Node {
+		hide, place = NewSignal(cx, false), NewSignal(cx, true)
+		held := NewHolder(cx, func(cx *Scope) Node {
+			cx.OnBackPress(func() bool { return true })
+			return Func(func(*Scope) Node { return Text{Content: "held"} })
+		})
+		return View{Children: []Node{
+			Func(func(cx *Scope) Node {
+				cx.OnBackPress(func() bool { return true })
+				return View{StyleFunc: func() Style {
+					if hide.Get() {
+						return Style{Display: DisplayNone}
+					}
+					return Style{}
+				}}
+			}),
+			Show{When: place.Get, Then: func(*Scope) Node { return held.Place() }},
+		}}
+	})
+	check := func(want bool) {
+		t.Helper()
+		if it, ok := historyItem(h.commit()); !ok || it.BackTaken != want {
+			t.Fatalf("ItemHistory: ok=%v BackTaken=%v, want %v", ok, it.BackTaken, want)
+		}
+	}
+	check(true)
+	hide.Set(true)
+	place.Set(false)
+	check(false)
+	place.Set(true)
+	check(true)
+	place.Set(false)
+	check(false)
+	hide.Set(false)
+	check(true)
+}
+
+func TestBackHistoryFollowsRegionVisibility(t *testing.T) {
+	var hideRow, hideHeld, placeHeld, showHidden *Signal[bool]
+	h := newPhone(t, phone, func(cx *Scope) Node {
+		hideRow, hideHeld = NewSignal(cx, false), NewSignal(cx, true)
+		placeHeld, showHidden = NewSignal(cx, true), NewSignal(cx, true)
+		content := func(hide *Signal[bool]) Node {
+			return Func(func(*Scope) Node {
+				return View{StyleFunc: func() Style {
+					if hide.Get() {
+						return Style{Display: DisplayNone}
+					}
+					return Style{}
+				}}
+			})
+		}
+		held := NewHolder(cx, func(cx *Scope) Node {
+			cx.OnBackPress(func() bool { return true })
+			return content(hideHeld)
+		})
+		return View{Children: []Node{
+			Each(func() []string { return []string{"row"} }, func(s string) string { return s }, func(cx *Scope, _ func() string, _ func() int) Node {
+				cx.OnBackPress(func() bool { return true })
+				return Group{
+					Func(func(*Scope) Node {
+						return Show{When: showHidden.Get, Then: func(*Scope) Node {
+							return View{Style: Style{Display: DisplayNone}}
+						}}
+					}),
+					content(hideRow),
+				}
+			}),
+			Show{When: placeHeld.Get, Then: func(*Scope) Node { return held.Place() }},
+		}}
+	})
+	check := func(label string, want bool) {
+		t.Helper()
+		if it, ok := historyItem(h.commit()); !ok || it.BackTaken != want {
+			t.Fatalf("%s: ItemHistory ok=%v BackTaken=%v, want %v", label, ok, it.BackTaken, want)
+		}
+	}
+	check("one shown child in row", true)
+	hideRow.Set(true)
+	check("all regions hidden", false)
+	hideHeld.Set(false)
+	check("only holder shown", true)
+	placeHeld.Set(false)
+	check("holder detached", false)
+	showHidden.Set(false)
+	check("empty show in row", true)
+	showHidden.Set(true)
+	check("show contains only a hidden view", false)
+	hideRow.Set(false)
+	check("row shown again", true)
+}
+
+// A second screen takes back by depth alone, so check the handlers
+// separately from the history item.
+func TestBackTakenFollowsCoveredRow(t *testing.T) {
+	var routes *Signal[[]string]
+	h := newPhone(t, phone, func(cx *Scope) Node {
+		routes = NewSignalFunc(cx, []string{"home"}, nil)
+		return Stack{Style: Style{FlexGrow: 1}, Children: []Node{
+			Each(routes.Get, func(r string) string { return r }, func(cx *Scope, r func() string, _ func() int) Node {
+				if r() == "home" {
+					cx.OnBackPress(func() bool { return true })
+				}
+				return Screen{Title: r(), Children: []Node{Text{Content: r()}}}
+			}),
+		}}
+	})
+	check := func(want bool) {
+		t.Helper()
+		h.commit()
+		if got := h.tree.backTaken(); got != want {
+			t.Fatalf("backTaken = %v, want %v", got, want)
+		}
+	}
+	check(true)
+	routes.Set([]string{"home", "detail"})
+	check(false)
+	routes.Set([]string{"home"})
+	check(true)
 }
 
 func TestScreenHeaderSystemItem(t *testing.T) {
