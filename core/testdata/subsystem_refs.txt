@@ -525,6 +525,7 @@ Tree.replaceChild Tree.childrenChanged
 Tree.replaceChild node
 Tree.replaceChild node.children
 Tree.setPlaceholderHeight Tree
+Tree.setPlaceholderHeight Tree.cull
 Tree.setPlaceholderHeight Tree.restyle
 Tree.setPlaceholderHeight node
 Tree.setPlaceholderHeight node.base
@@ -563,6 +564,7 @@ eachRow node
 eachRow.dispose Tree
 eachRow.dispose Tree.discard
 eachRow.materializeRow Tree
+eachRow.materializeRow Tree.cull
 eachRow.materializeRow Tree.discard
 eachRow.materializeRow Tree.newRegion
 eachRow.materializeRow node.deleted
