@@ -4,6 +4,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -11,6 +12,8 @@ import (
 	"github.com/nsgo-dev/nsgo/base/internal/editsink"
 	"github.com/nsgo-dev/nsgo/core"
 )
+
+var nextCompositionID atomic.Uint64
 
 const (
 	edgeTick         = 16 * time.Millisecond
@@ -151,7 +154,7 @@ func (v *rv) setComposition(text string, sel core.TextRange, hasSel bool, clause
 	}
 	v.compRev.Update(func(n int) int { return n + 1 })
 	if starts {
-		v.compID++
+		v.compID = nextCompositionID.Add(1)
 		v.prepareComposition()
 	}
 	if b := v.textblockAt(v.s.State().Selection.From()); b != nil {
@@ -167,7 +170,7 @@ func (v *rv) prepareComposition() {
 	v.startingComposition = true
 	defer func() { v.startingComposition = false }()
 	if st := v.s.State(); v.s.Editable() && !st.Selection.Empty() {
-		tr := st.Tr().DeleteSelection().ScrollIntoView()
+		tr := CloseHistory(st.Tr().DeleteSelection().ScrollIntoView())
 		tr.Origin = OriginInput
 		tr.SetMeta(compositionID, v.compID)
 		v.s.Dispatch(tr)
