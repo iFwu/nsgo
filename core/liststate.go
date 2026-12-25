@@ -71,8 +71,10 @@ type listState struct {
 	// The retained row (one-based) can be below the viewport's start
 	// after a splice there. Rows inserted ahead of it may straddle that
 	// start but must still keep it in place until the next scroll.
-	spliceRow int
-	pin       *listPin
+	spliceRow        int
+	spliceFromTop    Points
+	hasSpliceFromTop bool
+	pin              *listPin
 	// moved is set once the user or a scroll command moved the list.
 	moved bool
 	// lead is the last scroll step reported, in natural coordinates:
@@ -160,6 +162,7 @@ func (s *listState) rowSize(r int) Points {
 }
 
 func (s *listState) rebuild() {
+	s.hasSpliceFromTop = false
 	rows := make([]Points, s.rowCount())
 	for r := range rows {
 		rows[r] = s.rowSize(r) + s.gap
@@ -296,6 +299,17 @@ func (s *listState) setCount(count int) {
 	s.rebuild()
 }
 
+func (s *listState) clearSpliceRow() {
+	s.spliceRow = 0
+	s.spliceFromTop = 0
+	s.hasSpliceFromTop = false
+}
+
+func (s *listState) nonInvertedLowerBound() Points {
+	lo, _ := s.offsetLimits()
+	return min(lo, s.offset)
+}
+
 func (s *listState) setColumns(n int) {
 	n = max(n, 1)
 	if n != s.columns {
@@ -330,10 +344,19 @@ func (s *listState) splice(at, removed, inserted int, kept map[int]int) {
 	anchor, fromTop, anchored := 0, Points(0), false
 	if s.keepsVisibleRows() && s.count > 0 && s.viewport > 0 && (!s.parent || s.offset > 0) {
 		top := s.naturalOffset()
+		bottom := top + s.viewport
 		row := s.rows.find(max(top-s.blocks().body, 0))
-		anchor = min(row*s.columns, s.count-1)
-		fromTop = s.itemAt(anchor) - top
-		anchored = true
+		first := min(row*s.columns, s.count-1)
+		if first >= at {
+			for i := first; i < s.count && s.itemAt(i) < bottom; i++ {
+				if _, ok := kept[i]; ok || i >= at+removed {
+					anchor = i
+					fromTop = s.itemAt(i) - top
+					anchored = true
+					break
+				}
+			}
+		}
 	}
 	naturalBefore := s.naturalOffset()
 	fresh := make([]Points, inserted)
@@ -351,8 +374,10 @@ func (s *listState) splice(at, removed, inserted int, kept map[int]int) {
 		moved, stays = to, true
 	}
 	if anchored && stays {
-		if !s.inverted && fromTop > 0 && moved > anchor {
+		if !s.inverted && fromTop > 0 {
 			s.spliceRow = s.rowOf(moved) + 1
+			s.spliceFromTop = fromTop
+			s.hasSpliceFromTop = true
 		}
 		if s.inverted {
 			// anchorEnd brings the natural offset back to what it was;
@@ -361,7 +386,8 @@ func (s *listState) splice(at, removed, inserted int, kept map[int]int) {
 			s.offset -= d
 			s.spliceAnchor -= d
 		} else {
-			d := s.itemAt(moved) - fromTop - s.naturalOffset()
+			lo := s.nonInvertedLowerBound()
+			d := max(s.itemAt(moved)-fromTop+s.leadRoom(), lo) - s.offset
 			s.offset += d
 			s.spliceAnchor += d
 		}
@@ -388,7 +414,17 @@ func (s *listState) beforeViewportChanged(keep bool, d, natural Points) Points {
 	case s.inverted:
 		return -max(d, -natural)
 	}
-	return d
+	lo := s.nonInvertedLowerBound()
+	if s.spliceRow != 0 && s.hasSpliceFromTop {
+		anchorAt := s.blocks().body + s.rows.sum(s.spliceRow-1)
+		target := max(anchorAt-s.spliceFromTop+s.leadRoom(), lo)
+		delta := target - s.offset
+		if d < 0 {
+			return min(max(delta, d), 0)
+		}
+		return max(min(delta, d), 0)
+	}
+	return max(d, lo-s.offset)
 }
 
 // takeSpliceAnchor returns the scroll a splice asked for, once.
@@ -616,6 +652,7 @@ func (s *listState) anchorEndStep(commit int, beforeAnchor Points, allowAnimate 
 				if d == 0 {
 					return 0, 0, false, false
 				}
+				s.clearSpliceRow()
 				s.offset = end
 				s.followCommitBy += d
 				return d, 0, false, false
@@ -624,6 +661,7 @@ func (s *listState) anchorEndStep(commit int, beforeAnchor Points, allowAnimate 
 			if !canAnimate || end <= s.offset {
 				s.followAnim = false
 				s.followAnimCommit = 0
+				s.clearSpliceRow()
 				s.offset = end
 				return 0, end, true, false
 			}
@@ -649,6 +687,7 @@ func (s *listState) anchorEndStep(commit int, beforeAnchor Points, allowAnimate 
 		}
 		if canAnimate && endDelta >= s.viewport/4 && end > s.followCommitOffset {
 			undo := -s.followCommitBy
+			s.clearSpliceRow()
 			s.offset = s.followCommitOffset
 			s.followCommitBy = 0
 			s.followAnim = true
@@ -663,6 +702,7 @@ func (s *listState) anchorEndStep(commit int, beforeAnchor Points, allowAnimate 
 		if d == 0 {
 			return 0, 0, false, false
 		}
+		s.clearSpliceRow()
 		s.offset = end
 		s.followCommitBy += d
 		return d, 0, false, false
@@ -694,7 +734,7 @@ func (s *listState) endFollowAnim() {
 // jump moves the list to offset ahead of the platform: the window
 // follows it at once, and inverted lists anchor to it.
 func (s *listState) jump(offset Points) {
-	s.spliceRow = 0
+	s.clearSpliceRow()
 	s.cancelFollowAnim()
 	s.offset = offset
 	if s.inverted {
@@ -762,7 +802,7 @@ func (s *listState) movedTo(at Points, settled bool) {
 	if abs32(at-s.offset) > pinSlack {
 		// Not a platform's rounding: the user scrolled.
 		s.moved = true
-		s.spliceRow = 0
+		s.clearSpliceRow()
 	}
 	s.offset = at
 	if s.followAnim {
