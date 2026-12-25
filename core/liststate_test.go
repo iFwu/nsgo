@@ -187,6 +187,223 @@ func TestListStateSpliceKeepsAnItemBetweenTwoChanges(t *testing.T) {
 	}
 }
 
+func TestListStateSpliceFallbackToSurvivingVisibleRow(t *testing.T) {
+	t.Run("prepend_replaces_top_row_at_zero", func(t *testing.T) {
+		l := testList(20, 80, 400)
+		l.extras[extraHeader] = listExtra{present: true, size: 48}
+		for i := range 20 {
+			l.sizes[i] = 40
+		}
+		l.rebuild()
+		// Row 0 is [48, 88], row 1 is [88, 128].
+		before := l.itemAt(1) - l.offset
+		if before != 88 {
+			t.Fatalf("row 1 before = %v, want 88", before)
+		}
+		// Boundary fold replaces row 0 and prepends 4 older rows (5 new rows total).
+		l.splice(0, 1, 5, nil)
+		if got := l.takeSpliceAnchor(); got != 360 {
+			t.Fatalf("spliceAnchor = %v, want 360", got)
+		}
+		if got := l.itemAt(5) - l.offset; got != before {
+			t.Fatalf("row 1 after splice at %v, want %v (offset %v)", got, before, l.offset)
+		}
+		// New rows 0..4 measure to mixed sizes (row 4 straddles natural offset 360).
+		l.measureBatch([]measuredItem{
+			{0, 30}, {1, 120}, {2, 50}, {3, 100}, {4, 40},
+		}, [3]Points{}, [3]bool{})
+		if got := l.itemAt(5) - l.offset; got != before || l.offset != 300 {
+			t.Fatalf("after measureBatch: row 1 at %v (offset %v), want %v (offset 300)", got, l.offset, before)
+		}
+	})
+
+	t.Run("header_disappears_clamps_and_recovers", func(t *testing.T) {
+		// Header disappears and total new rows shrink below fromTop: offset clamps at 0.
+		l := testList(20, 80, 400)
+		l.extras[extraHeader] = listExtra{present: true, size: 60}
+		for i := range 20 {
+			l.sizes[i] = 40
+		}
+		l.rebuild()
+		l.splice(0, 1, 2, nil) // row 1 (fromTop=100) moves to index 2 at 60+160=220 -> offset=120
+		if got := l.takeSpliceAnchor(); got != 120 {
+			t.Fatalf("spliceAnchor = %v, want 120", got)
+		}
+		if a := l.measureBatch(nil, [3]Points{0, 0, 0}, [3]bool{true, false, false}); a != -60 || l.offset != 60 {
+			t.Fatalf("pass 1 header hide: anchor=%v offset=%v, want -60, 60", a, l.offset)
+		}
+		if a := l.measureBatch([]measuredItem{{0, 30}, {1, 30}}, [3]Points{}, [3]bool{}); a != -60 || l.offset != 0 {
+			t.Fatalf("pass 2 shrink past 0: anchor=%v offset=%v, want -60, 0", a, l.offset)
+		}
+
+		// Two-pass header hide clamps to 0, then row 0 grows past fromTop: recovers exact fromTop.
+		m := testList(20, 50, 400)
+		m.extras[extraHeader] = listExtra{present: true, size: 60}
+		for i := range 20 {
+			m.sizes[i] = 40
+		}
+		m.rebuild()
+		m.splice(0, 1, 1, nil) // row 1 (fromTop=100) stays at 1, itemAt=60+50=110 -> offset=10
+		if got := m.takeSpliceAnchor(); got != 10 {
+			t.Fatalf("two-pass spliceAnchor = %v, want 10", got)
+		}
+		if a := m.measureBatch(nil, [3]Points{0, 0, 0}, [3]bool{true, false, false}); a != -10 || m.offset != 0 {
+			t.Fatalf("two-pass header hide: anchor=%v offset=%v, want -10, 0", a, m.offset)
+		}
+		if a := m.measureBatch([]measuredItem{{0, 140}}, [3]Points{}, [3]bool{}); a != 40 || m.offset != 40 || m.itemAt(1)-m.offset != 100 {
+			t.Fatalf("two-pass row growth: anchor=%v offset=%v screenY=%v, want 40, 40, 100", a, m.offset, m.itemAt(1)-m.offset)
+		}
+	})
+
+	t.Run("equal_count_replacement", func(t *testing.T) {
+		// Overestimated replacement (est 80 > old 40) measuring back to 40 or up to 120.
+		for _, tc := range []struct {
+			measured   Points
+			wantOffset Points
+		}{
+			{40, 0},
+			{120, 80},
+		} {
+			l := testList(20, 80, 400)
+			for i := range 20 {
+				l.sizes[i] = 40
+			}
+			l.rebuild()
+			l.splice(0, 1, 1, nil)
+			if got := l.takeSpliceAnchor(); got != 40 || l.offset != 40 {
+				t.Fatalf("measured=%v: spliceAnchor=%v offset=%v, want 40, 40", tc.measured, got, l.offset)
+			}
+			l.measureBatch([]measuredItem{{0, tc.measured}}, [3]Points{}, [3]bool{})
+			if l.offset != tc.wantOffset || l.itemAt(1)-l.offset != 40 {
+				t.Fatalf("measured=%v: offset=%v screenY=%v, want %v, 40", tc.measured, l.offset, l.itemAt(1)-l.offset, tc.wantOffset)
+			}
+		}
+
+		// Underestimated replacement (est 50 < old 120): clamps at 0 on splice,
+		// stays 0 when measured <= 120, and shifts to 80 when measured 200.
+		for _, tc := range []struct {
+			measured   Points
+			wantOffset Points
+			wantY      Points
+		}{
+			{100, 0, 100},
+			{200, 80, 120},
+		} {
+			l := testList(20, 50, 400)
+			l.sizes[0] = 120
+			for i := 1; i < 20; i++ {
+				l.sizes[i] = 40
+			}
+			l.rebuild()
+			l.splice(0, 1, 1, nil)
+			if got := l.takeSpliceAnchor(); got != 0 || l.offset != 0 {
+				t.Fatalf("underest measured=%v: spliceAnchor=%v offset=%v, want 0, 0", tc.measured, got, l.offset)
+			}
+			l.measureBatch([]measuredItem{{0, tc.measured}}, [3]Points{}, [3]bool{})
+			if l.offset != tc.wantOffset || l.itemAt(1)-l.offset != tc.wantY {
+				t.Fatalf("underest measured=%v: offset=%v screenY=%v, want %v, %v", tc.measured, l.offset, l.itemAt(1)-l.offset, tc.wantOffset, tc.wantY)
+			}
+		}
+	})
+
+	t.Run("delete_top_row_clamps_non_negative", func(t *testing.T) {
+		l := testList(20, 50, 400)
+		l.splice(0, 1, 0, nil)
+		if l.offset != 0 || l.takeSpliceAnchor() != 0 {
+			t.Fatalf("delete at 0: offset=%v anchor=%v, want 0, 0", l.offset, l.spliceAnchor)
+		}
+
+		m := testList(20, 50, 400)
+		m.offset = 20 // row 0 partially visible, row 1 at fromTop=30
+		m.splice(0, 1, 0, nil)
+		if a := m.takeSpliceAnchor(); m.offset != 0 || a != -20 {
+			t.Fatalf("delete at 20: offset=%v anchor=%v, want 0, -20", m.offset, a)
+		}
+	})
+
+	t.Run("kept_row_inside_splice_range", func(t *testing.T) {
+		l := testList(20, 50, 400)
+		// Rows 0..2 replaced by 4 items with old row 1 kept at index 2.
+		l.splice(0, 3, 4, map[int]int{1: 2})
+		if a := l.takeSpliceAnchor(); a != 50 || l.offset != 50 || l.itemAt(2)-l.offset != 50 {
+			t.Fatalf("kept fallback: anchor=%v offset=%v screenY=%v, want 50, 50, 50", a, l.offset, l.itemAt(2)-l.offset)
+		}
+		l.measureBatch([]measuredItem{{0, 70}, {1, 60}}, [3]Points{}, [3]bool{})
+		if l.offset != 80 || l.itemAt(2)-l.offset != 50 {
+			t.Fatalf("after measureBatch: offset=%v screenY=%v, want 80, 50", l.offset, l.itemAt(2)-l.offset)
+		}
+	})
+
+	t.Run("all_visible_rows_removed_skips_offscreen_anchor", func(t *testing.T) {
+		l := testList(20, 50, 200) // rows 0..3 visible, row 4 at 200
+		l.splice(0, 4, 6, nil)
+		if a := l.takeSpliceAnchor(); a != 0 || l.offset != 0 {
+			t.Fatalf("all visible removed: anchor=%v offset=%v, want 0, 0", a, l.offset)
+		}
+	})
+
+	t.Run("inverted_loads_at_start_fallback", func(t *testing.T) {
+		l := testList(20, 50, 200)
+		l.inverted, l.loadsAtStart = true, true
+		l.anchorEnd()
+		l.offset = 600 // natural=200, row 4 at [200,250], row 5 at [250,300]
+		before := l.toContent(l.itemAt(5), 50) - l.offset
+		l.splice(0, 5, 8, nil) // row 4 removed, row 5 moves to 8
+		if d := l.takeSpliceAnchor() + l.anchorEnd(); d != 0 || l.toContent(l.itemAt(8), 50)-l.offset != before {
+			t.Fatalf("inverted fallback: scrolled %v, row 8 at %v, want %v", d, l.toContent(l.itemAt(8), 50)-l.offset, before)
+		}
+	})
+
+	t.Run("multi_column_fallback", func(t *testing.T) {
+		l := testList(30, 50, 400)
+		l.setColumns(3)
+		for i := range 30 {
+			l.sizes[i] = 40
+		}
+		l.rebuild()
+		l.offset = 20 // row 0 [0..40] partially visible, row 1 (item 3) at fromTop=20
+		// Replace whole row 0 with 4 items: item 3 moves to index 4 (row 1, col 1).
+		l.splice(0, 3, 4, nil)
+		if got := l.itemAt(4) - l.offset; got != 20 {
+			t.Fatalf("grid after splice: item 4 at %v, want 20", got)
+		}
+		l.measureBatch([]measuredItem{{0, 80}, {1, 80}, {2, 80}}, [3]Points{}, [3]bool{})
+		if got := l.itemAt(4) - l.offset; got != 20 || l.offset != 60 {
+			t.Fatalf("grid after measureBatch: item 4 at %v (offset %v), want 20 (offset 60)", got, l.offset)
+		}
+	})
+
+	t.Run("parent_viewport_lower_bound", func(t *testing.T) {
+		l := testList(20, 50, 400)
+		l.parent = true
+		l.limits = [2]Points{-10, 4690}
+		l.offset = 20
+		l.splice(0, 1, 0, nil)
+		if a := l.takeSpliceAnchor(); l.offset != -10 || a != -30 {
+			t.Fatalf("parent lower bound: offset=%v anchor=%v, want -10, -30", l.offset, a)
+		}
+	})
+
+	t.Run("follow_end_snap_clears_splice_row", func(t *testing.T) {
+		l := testList(20, 50, 400)
+		l.followEnd = 20
+		l.anchorEnd()
+		l.offset = 600 // at end (1000 - 400 = 600)
+		// Replace first visible row 12 with 2 rows (row 13 at fromTop=50 moves to 14)
+		// and grow the last row so anchorEnd snaps forward to the new end.
+		l.splice(12, 1, 2, nil)
+		l.takeSpliceAnchor()
+		l.measured(20, 150) // +100 at bottom -> end = 1150 - 400 = 750
+		if by := l.anchorEnd(); by != 100 || l.offset != 750 {
+			t.Fatalf("anchorEnd: by=%v offset=%v, want 100, 750", by, l.offset)
+		}
+		// Measuring row 12 (wholly above natural=750) shifts offset forward by +10, not back.
+		if a := l.measureBatch([]measuredItem{{12, 60}}, [3]Points{}, [3]bool{}); a != 10 || l.offset != 760 {
+			t.Fatalf("post-followEnd measureBatch: anchor=%v offset=%v, want 10, 760", a, l.offset)
+		}
+	})
+}
+
 func TestListStateInItsParentsViewport(t *testing.T) {
 	page := func(start, offset, max Points) *listState {
 		l := testList(100, 50, 0)
