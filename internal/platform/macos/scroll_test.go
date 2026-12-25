@@ -11,6 +11,7 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/engine"
 	"github.com/nsgo-dev/nsgo/internal/platform/apple"
+	"github.com/nsgo-dev/nsgo/internal/platform/scrollbar"
 )
 
 func TestALongScrollCommitsOnlyWhenItEnds(t *testing.T) {
@@ -623,5 +624,236 @@ func TestThumbMoveReportsScrollImmediatelyInWindow(t *testing.T) {
 		if ev := nextEvent("thumbEnd"); ev.Kind != driver.EventScrollDragEnd {
 			t.Fatalf("thumbEnd event = %v, want EventScrollDragEnd", ev.Kind)
 		}
+	})
+}
+
+func TestScrollByDuringOverscrollGestureKeepsRawAligned(t *testing.T) {
+	withWindowedScroll := func(t *testing.T, viewportW, viewportH, contentW, contentH driver.Points, fn func(v *view)) {
+		t.Helper()
+		onMain(func() {
+			loadAppKit()
+			pool := objc.ID(apple.Class("NSAutoreleasePool")).Send(selNew)
+			defer pool.Send(sel("drain"))
+
+			window := objc.ID(apple.Class("NSWindow")).Send(selAlloc).Send(sel("initWithContentRect:styleMask:backing:defer:"),
+				apple.Rect(0, 0, float64(viewportW), float64(viewportH)), uint(0), uint(2), false)
+			window.Send(sel("setReleasedWhenClosed:"), false)
+			s := &surface{native: objc.ID(classView).Send(selNew), animator: driver.NewAnimator(nil)}
+			window.Send(sel("setContentView:"), s.native)
+			defer func() {
+				s.closed = true
+				window.Send(sel("setContentView:"), objc.ID(0))
+				window.Send(sel("close"))
+				window.Send(selRelease)
+				s.native.Send(selRelease)
+			}()
+			v := s.create(driver.KindScroll, 1)
+			defer v.native.Send(selRelease)
+			defer delete(views, v.native)
+			s.native.Send(selAddSubview, v.native)
+			s.views = []*view{nil, v}
+			v.frame = driver.Bounds{Size: driver.Size{Width: viewportW, Height: viewportH}}
+			v.sc.content = driver.Size{Width: contentW, Height: contentH}
+			v.sc.ticking = true // step frames deterministically
+			if apple.Msg(v.native, selWindow) == 0 {
+				t.Fatal("scroll view is not mounted in a window")
+			}
+			fn(v)
+		})
+	}
+
+	const step = 8 * time.Millisecond
+	const t0 = time.Second
+
+	t.Run("top overscroll -100 then prepend into valid range", func(t *testing.T) {
+		withWindowedScroll(t, 400, 1064, 400, 18780.5, func(v *view) {
+			v.wheelBegin()
+			v.wheelBy(0, -50, t0)
+			v.wheelBy(0, -50, t0+step)
+			wantPulled := -scrollbar.Rubber(100, 1064)
+			if abs(v.goal()-wantPulled) > 0.05 {
+				t.Fatalf("pulled goal = %v, want ~%v", v.goal(), wantPulled)
+			}
+			// Step mid-resample so displayed pos lags behind goal.
+			v.tickScroll(t0 + step + 6*time.Millisecond)
+			if !v.sc.resampled.Active() || abs(v.pos()-v.goal()) < 1 {
+				t.Fatalf("expected active mid-resample state: active=%v pos=%v goal=%v", v.sc.resampled.Active(), v.pos(), v.goal())
+			}
+			posBefore := v.pos()
+
+			v.setContent(driver.Size{Width: 400, Height: 20407.5})
+			v.scrollBy(driver.Point{Y: 1627})
+
+			if v.sc.phase.kind != wheeling || !v.sc.phase.gesture {
+				t.Fatalf("scrollBy interrupted gesture: phase = %+v", v.sc.phase)
+			}
+			if !v.sc.resampled.Active() {
+				t.Fatal("scrollBy dropped resampling progress")
+			}
+			goalAfter := v.goal()
+			if abs(goalAfter-(wantPulled+1627)) > 0.05 {
+				t.Fatalf("goal after scrollBy = %v, want ~%v", goalAfter, wantPulled+1627)
+			}
+			if abs(v.pos()-(posBefore+1627)) > 0.05 {
+				t.Fatalf("pos after scrollBy = %v, want ~%v", v.pos(), posBefore+1627)
+			}
+
+			// A tiny follow-up move must move by -1 pt, not snap by the rubber-band delta.
+			v.wheelBy(0, -1, t0+2*step)
+			if delta := v.goal() - goalAfter; abs(delta-(-1)) > 0.05 {
+				t.Fatalf("after -1 pt wheelBy: delta = %v (goal=%v), want -1", delta, v.goal())
+			}
+			v.wheelBy(0, 1, t0+3*step)
+			if abs(v.goal()-goalAfter) > 0.05 {
+				t.Fatalf("after +1 pt wheelBy: goal = %v, want ~%v", v.goal(), goalAfter)
+			}
+
+			v.tickScroll(t0 + 3*step + 30*time.Millisecond)
+			if abs(v.pos()-goalAfter) > 0.05 {
+				t.Fatalf("settled pos = %v, want ~%v", v.pos(), goalAfter)
+			}
+			v.wheelEnd(0, 0)
+			if v.sc.phase.kind != awaitingMomentum {
+				t.Fatalf("wheelEnd phase = %v, want awaitingMomentum", v.sc.phase.kind)
+			}
+		})
+	})
+
+	t.Run("top overscroll -200 then prepend into valid range", func(t *testing.T) {
+		withWindowedScroll(t, 400, 1064, 400, 18780.5, func(v *view) {
+			v.wheelBegin()
+			v.wheelBy(0, -100, t0)
+			v.wheelBy(0, -100, t0+step)
+			v.setContent(driver.Size{Width: 400, Height: 20407.5})
+			v.scrollBy(driver.Point{Y: 1627})
+			goalAfter := v.goal()
+
+			v.wheelBy(0, -1, t0+2*step)
+			if delta := v.goal() - goalAfter; abs(delta-(-1)) > 0.05 {
+				t.Fatalf("after -1 pt wheelBy: delta = %v (goal=%v), want -1", delta, v.goal())
+			}
+		})
+	})
+
+	t.Run("top overscroll then small prepend staying overscrolled", func(t *testing.T) {
+		withWindowedScroll(t, 400, 1064, 400, 18780.5, func(v *view) {
+			v.wheelBegin()
+			v.wheelBy(0, -100, t0)
+			v.setContent(driver.Size{Width: 400, Height: 18800.5})
+			v.scrollBy(driver.Point{Y: 20})
+			goalAfter := v.goal()
+			if goalAfter >= 0 {
+				t.Fatalf("expected still overscrolled, got goal = %v", goalAfter)
+			}
+
+			over := float64(-goalAfter)
+			wantNext := -scrollbar.Rubber(driver.Points(over*1064/(0.55*(1064-over)))+1, 1064)
+			v.wheelBy(0, -1, t0+step)
+			if abs(v.goal()-wantNext) > 0.05 {
+				t.Fatalf("after -1 pt wheelBy while still overscrolled: goal = %v (delta=%v), want ~%v (delta=%v)",
+					v.goal(), v.goal()-goalAfter, wantNext, wantNext-goalAfter)
+			}
+			v.wheelBy(0, 1, t0+2*step)
+			if abs(v.goal()-goalAfter) > 0.05 {
+				t.Fatalf("after +1 pt reverse wheelBy: goal = %v, want ~%v", v.goal(), goalAfter)
+			}
+		})
+	})
+
+	t.Run("NoBounces top overscroll then prepend", func(t *testing.T) {
+		withWindowedScroll(t, 400, 1064, 400, 18780.5, func(v *view) {
+			v.configureScroll(&driver.ScrollConfig{Behavior: driver.ScrollBehavior{NoBounces: true}})
+			v.wheelBegin()
+			v.wheelBy(0, -100, t0)
+			if v.goal() != 0 {
+				t.Fatalf("NoBounces pulled goal = %v, want 0", v.goal())
+			}
+			v.setContent(driver.Size{Width: 400, Height: 20407.5})
+			v.scrollBy(driver.Point{Y: 1627})
+			goalAfter := v.goal()
+			if goalAfter != 1627 {
+				t.Fatalf("goal after scrollBy = %v, want 1627", goalAfter)
+			}
+
+			v.wheelBy(0, -1, t0+step)
+			if delta := v.goal() - goalAfter; abs(delta-(-1)) > 0.05 {
+				t.Fatalf("after -1 pt wheelBy: delta = %v (goal=%v), want -1", delta, v.goal())
+			}
+		})
+	})
+
+	t.Run("bottom overscroll then shrink above with scrollBy before setContent", func(t *testing.T) {
+		withWindowedScroll(t, 400, 1000, 400, 3000, func(v *view) {
+			v.moveTo(2000)
+			v.wheelBegin()
+			v.wheelBy(0, 100, t0)
+			// Matching core/commit.go shrink order: scrollBy precedes setContent.
+			v.scrollBy(driver.Point{Y: -200})
+			v.setContent(driver.Size{Width: 400, Height: 2800})
+			goalAfter := v.goal()
+			wantNext := 1800 + scrollbar.Rubber(101, 1000)
+
+			v.wheelBy(0, 1, t0+step)
+			if abs(v.goal()-wantNext) > 0.05 {
+				t.Fatalf("still-overscrolled bottom shrink: goal = %v (delta=%v), want ~%v (delta=%v)",
+					v.goal(), v.goal()-goalAfter, wantNext, wantNext-goalAfter)
+			}
+		})
+		withWindowedScroll(t, 400, 1000, 400, 3000, func(v *view) {
+			v.moveTo(2000)
+			v.wheelBegin()
+			v.wheelBy(0, 100, t0)
+			// Shrink brings offset back within [0, 1900].
+			v.scrollBy(driver.Point{Y: -200})
+			v.setContent(driver.Size{Width: 400, Height: 2900})
+			goalAfter := v.goal()
+
+			v.wheelBy(0, 1, t0+step)
+			if delta := v.goal() - goalAfter; abs(delta-1) > 0.05 {
+				t.Fatalf("in-bounds bottom shrink: delta = %v (goal=%v), want 1", delta, v.goal())
+			}
+		})
+	})
+
+	t.Run("normal in-bounds gesture preserves resampling and scrollBy", func(t *testing.T) {
+		withWindowedScroll(t, 400, 1064, 400, 18780.5, func(v *view) {
+			v.moveTo(300)
+			v.wheelBegin()
+			v.wheelBy(0, 20, t0)
+			v.wheelBy(0, 20, t0+step)
+			v.tickScroll(t0 + step + 6*time.Millisecond)
+			if !v.sc.resampled.Active() || v.pos() >= 340 {
+				t.Fatalf("expected active mid-resample: active=%v pos=%v", v.sc.resampled.Active(), v.pos())
+			}
+			v.setContent(driver.Size{Width: 400, Height: 18880.5})
+			v.scrollBy(driver.Point{Y: 100})
+			if v.goal() != 440 || !v.sc.resampled.Active() {
+				t.Fatalf("after scrollBy: goal=%v active=%v, want 440 active", v.goal(), v.sc.resampled.Active())
+			}
+			v.wheelBy(0, 10, t0+2*step)
+			if v.goal() != 450 {
+				t.Fatalf("after +10 wheelBy: goal=%v, want 450", v.goal())
+			}
+			v.tickScroll(t0 + 2*step + 30*time.Millisecond)
+			if abs(v.pos()-450) > 0.05 {
+				t.Fatalf("settled pos = %v, want 450", v.pos())
+			}
+		})
+	})
+
+	t.Run("zooming scroll view top overscroll then scrollBy", func(t *testing.T) {
+		withWindowedScroll(t, 400, 1064, 400, 18780.5, func(v *view) {
+			v.configureScroll(&driver.ScrollConfig{MinZoomScale: 1, MaxZoomScale: 3, ZoomScale: 1})
+			v.wheelBegin()
+			v.wheelBy(0, -100, t0)
+			v.setContent(driver.Size{Width: 400, Height: 19280.5})
+			v.scrollBy(driver.Point{Y: 500})
+			atAfter := v.sc.at.Y
+
+			v.wheelBy(0, -1, t0+step)
+			if delta := v.sc.at.Y - atAfter; abs(delta-(-1)) > 0.05 {
+				t.Fatalf("zooming after -1 pt wheelBy: delta = %v (at.Y=%v), want -1", delta, v.sc.at.Y)
+			}
+		})
 	})
 }
