@@ -106,8 +106,10 @@ type listState struct {
 	// The retained row (one-based) can be below the viewport's start
 	// after a splice there. Rows inserted ahead of it may straddle that
 	// start but must still keep it in place until the next scroll.
-	spliceRow int
-	pin       *listPin
+	spliceRow        int
+	spliceFromTop    Points
+	hasSpliceFromTop bool
+	pin              *listPin
 	// moved is set once the user or a scroll command moved the list.
 	moved bool
 	// lead is the last scroll step reported, in natural coordinates:
@@ -200,6 +202,7 @@ func (s *listState) rowSize(r int) Points {
 }
 
 func (s *listState) rebuild() {
+	s.hasSpliceFromTop = false
 	n := s.rowCount()
 	if cap(s.rows.vals) >= n {
 		s.rows.vals = s.rows.vals[:n]
@@ -377,6 +380,17 @@ func (s *listState) setCount(count int) {
 	s.rebuild()
 }
 
+func (s *listState) clearSpliceRow() {
+	s.spliceRow = 0
+	s.spliceFromTop = 0
+	s.hasSpliceFromTop = false
+}
+
+func (s *listState) nonInvertedLowerBound() Points {
+	lo, _ := s.offsetLimits()
+	return min(lo, s.offset)
+}
+
 func (s *listState) setColumns(n int) {
 	n = max(n, 1)
 	if n != s.columns {
@@ -428,14 +442,16 @@ func (s *listState) spliceKept(at, removed, inserted int, kept keptIndex) {
 	}
 	replaced := s.endAligned && removed == s.count && kept.count == 0 && inserted > 0
 	s.pin = nil
-	s.spliceRow = 0
+	s.clearSpliceRow()
 	// The first visible item that kept its place among its neighbors, and
 	// where it is in the viewport. Lists that are no chat, resting at
 	// their start (naturalOffset at -startInset, within pinSlack), skip
-	// splice anchoring so top reorders or prepends show instead of drifting
-	// downward. A chat at its start (item 0 in view at the bottom) keeps its
-	// distance from the end instead, so what arrives there shows. In its
-	// parent's viewport, only while the list's start is scrolled past.
+	// splice anchoring for pure reorders so top swaps do not drift downward,
+	// while still anchoring prepends and replacements that insert new rows
+	// ahead of the visible content. A chat at its start (item 0 in view at
+	// the bottom) keeps its distance from the end instead, so what arrives
+	// there shows. In its parent's viewport, only while the list's start is
+	// scrolled past.
 	oldCount := s.count
 	newIndex := func(i int) (int, bool) {
 		if i < 0 || i >= oldCount {
@@ -461,15 +477,19 @@ func (s *listState) spliceKept(at, removed, inserted int, kept keptIndex) {
 		}
 		return to, true
 	}
-	anchor, moved, fromTop, anchored := 0, 0, Points(0), false
-	if !replaced && s.keepsVisibleRows() && s.count > 0 && s.viewport > 0 && (!s.parent || s.naturalOffset() > 0) && (s.chat() || s.naturalOffset()+s.startInset() > pinSlack) {
+	pureTopReorder := !s.chat() && s.naturalOffset()+s.startInset() <= pinSlack && removed == inserted && kept.count == inserted
+	moved, fromTop, anchored := 0, Points(0), false
+	if !replaced && !pureTopReorder && s.keepsVisibleRows() && s.count > 0 && s.viewport > 0 && (!s.parent || s.naturalOffset() > 0) {
 		top := s.naturalOffset()
 		bottom := top + s.viewport
 		row := s.rows.find(max(top-s.blocks().body, 0))
-		for i := min(row*s.columns, s.count-1); i < s.count && s.itemAt(i) < bottom; i++ {
-			if to, ok := spliceStayed(i); ok {
-				anchor, moved, fromTop, anchored = i, to, s.itemAt(i)-top, true
-				break
+		first := min(row*s.columns, s.count-1)
+		if first >= at {
+			for i := first; i < s.count && s.itemAt(i) < bottom; i++ {
+				if to, ok := spliceStayed(i); ok {
+					moved, fromTop, anchored = to, s.itemAt(i)-top, true
+					break
+				}
 			}
 		}
 	}
@@ -501,8 +521,10 @@ func (s *listState) spliceKept(at, removed, inserted int, kept keptIndex) {
 		s.pin = &listPin{end: true}
 	}
 	if anchored {
-		if !s.inverted && fromTop > 0 && moved > anchor {
+		if !s.inverted && fromTop > 0 {
 			s.spliceRow = s.rowOf(moved) + 1
+			s.spliceFromTop = fromTop
+			s.hasSpliceFromTop = true
 		}
 		if s.inverted {
 			// anchorEnd brings the natural offset back to what it was;
@@ -511,7 +533,8 @@ func (s *listState) spliceKept(at, removed, inserted int, kept keptIndex) {
 			s.offset -= d
 			s.spliceAnchor -= d
 		} else {
-			d := s.itemAt(moved) - fromTop - s.naturalOffset()
+			lo := s.nonInvertedLowerBound()
+			d := max(s.itemAt(moved)-fromTop+s.leadRoom(), lo) - s.offset
 			s.offset += d
 			s.spliceAnchor += d
 		}
@@ -549,7 +572,17 @@ func (s *listState) beforeViewportChanged(keep bool, d, natural Points) Points {
 	case s.inverted:
 		return -max(d, -(natural + s.inset[1]))
 	}
-	return d
+	lo := s.nonInvertedLowerBound()
+	if s.spliceRow != 0 && s.hasSpliceFromTop {
+		anchorAt := s.blocks().body + s.rows.sum(s.spliceRow-1)
+		target := max(anchorAt-s.spliceFromTop+s.leadRoom(), lo)
+		delta := target - s.offset
+		if d < 0 {
+			return min(max(delta, d), 0)
+		}
+		return max(min(delta, d), 0)
+	}
+	return max(d, lo-s.offset)
 }
 
 // takeSpliceAnchor returns the scroll a splice asked for, once.
@@ -847,6 +880,7 @@ func (s *listState) anchorEndStep(commit int, beforeAnchor Points, allowAnimate 
 				if d == 0 {
 					return 0, 0, false, false
 				}
+				s.clearSpliceRow()
 				s.offset = end
 				s.followCommitBy += d
 				return d, 0, false, false
@@ -855,6 +889,7 @@ func (s *listState) anchorEndStep(commit int, beforeAnchor Points, allowAnimate 
 			if !canAnimate || end <= s.offset {
 				s.followAnim = false
 				s.followAnimCommit = 0
+				s.clearSpliceRow()
 				s.offset = end
 				return 0, end, true, false
 			}
@@ -880,6 +915,7 @@ func (s *listState) anchorEndStep(commit int, beforeAnchor Points, allowAnimate 
 		}
 		if canAnimate && endDelta >= s.viewport/4 && end > s.followCommitOffset {
 			undo := -s.followCommitBy
+			s.clearSpliceRow()
 			s.offset = s.followCommitOffset
 			s.followCommitBy = 0
 			s.followAnim = true
@@ -894,6 +930,7 @@ func (s *listState) anchorEndStep(commit int, beforeAnchor Points, allowAnimate 
 		if d == 0 {
 			return 0, 0, false, false
 		}
+		s.clearSpliceRow()
 		s.offset = end
 		s.followCommitBy += d
 		return d, 0, false, false
@@ -934,7 +971,7 @@ func (s *listState) endFollowAnim() {
 // jump moves the list to offset ahead of the platform: the window
 // follows it at once, and inverted lists anchor to it.
 func (s *listState) jump(offset Points) {
-	s.spliceRow = 0
+	s.clearSpliceRow()
 	s.cancelFollowAnim()
 	s.offset = offset
 	if s.inverted {
@@ -1026,7 +1063,7 @@ func (s *listState) movedTo(at Points, settled bool, now time.Time) {
 	if abs32(at-s.offset) > pinSlack {
 		// Not a platform's rounding: the user scrolled.
 		s.moved = true
-		s.spliceRow = 0
+		s.clearSpliceRow()
 	}
 	s.offset = at
 	if s.followAnim {

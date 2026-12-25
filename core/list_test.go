@@ -783,3 +783,335 @@ func TestKeyedListReorderDoesNotDriftOrChasePromotedAnchor(t *testing.T) {
 		}
 	})
 }
+func TestKeyedListSpliceAnchorsFirstSurvivingVisibleRow(t *testing.T) {
+	type item struct {
+		id int
+		h  core.Points
+	}
+	makeItems := func(startID, n int, h core.Points) []item {
+		out := make([]item, n)
+		for i := range out {
+			out[i] = item{id: startID + i, h: h}
+		}
+		return out
+	}
+
+	// Prepending older rows while folding/replacing row 0 at offset 0 preserves
+	// row 1's screen position both when the header stays and when it hides.
+	t.Run("BoundaryFoldAtTopWithHeader", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			lastPage  bool
+			prepended []item
+			wantZero  bool
+		}{
+			{
+				name:     "header_stays",
+				lastPage: false,
+				prepended: []item{
+					{100, 30}, {101, 120}, {102, 50}, {103, 90}, {104, 40},
+				},
+			},
+			{
+				name:     "header_hides_tall_page",
+				lastPage: true,
+				prepended: []item{
+					{100, 40}, {101, 110}, {102, 50}, {103, 70},
+				},
+			},
+			{
+				name:      "header_hides_short_page_clamps_zero",
+				lastPage:  true,
+				prepended: []item{{100, 30}},
+				wantZero:  true,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var items *core.Signal[[]item]
+				var header *core.Signal[bool]
+				a := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+					items = core.NewSignalFunc(cx, makeItems(0, 30, 40), nil)
+					header = core.NewSignal(cx, true)
+					return core.List{
+						TestID: "list",
+						Style:  core.Style{Height: core.Pt(400)},
+						Header: core.Show{When: header.Get, Then: func(*core.Scope) core.Node {
+							return core.View{Style: core.Style{Height: core.Pt(48)}}
+						}},
+						Count:         func() int { return len(items.Get()) },
+						Key:           func(i int) any { return items.Get()[i].id },
+						EstimatedSize: 80,
+						Row: func(cx *core.Scope, r core.ListRow) core.Node {
+							return core.Text{
+								ContentFunc: func() string { return rowText(items.Get()[r.Index()].id) },
+								StyleFunc:   func() core.Style { return core.Style{Height: core.Pt(items.Get()[r.Index()].h)} },
+							}
+						},
+					}
+				})
+				list := a.Find("id:list")
+				before := onScreen(t, a, list, 1)
+				if before != 88 {
+					t.Fatalf("row 1 before = %v, want 88", before)
+				}
+				a.Post(func() {
+					cur := items.GetUntracked()
+					next := slices.Concat(tc.prepended, cur[1:])
+					items.Set(next)
+					header.Set(!tc.lastPage)
+				})
+				a.Settle()
+				if tc.wantZero {
+					if list.Offset.Y != 0 {
+						t.Fatalf("offset = %v, want 0", list.Offset.Y)
+					}
+					if got := onScreen(t, a, list, 1); got != 30 {
+						t.Fatalf("row 1 at %v, want 30", got)
+					}
+					return
+				}
+				if got := onScreen(t, a, list, 1); got != before {
+					t.Fatalf("row 1 moved from %v to %v (offset %v)", before, got, list.Offset.Y)
+				}
+			})
+		}
+	})
+
+	// Partially exposed top row keeps its coordinates when it survives, and its
+	// visible successor keeps its coordinates when the top row is replaced.
+	t.Run("PartialTopRowAndSuccessor", func(t *testing.T) {
+		var items *core.Signal[[]item]
+		a := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			items = core.NewSignalFunc(cx, makeItems(0, 30, 100), nil)
+			return core.List{
+				TestID:        "list",
+				Style:         core.Style{Height: core.Pt(400)},
+				Count:         func() int { return len(items.Get()) },
+				Key:           func(i int) any { return items.Get()[i].id },
+				EstimatedSize: 80,
+				Row: func(cx *core.Scope, r core.ListRow) core.Node {
+					return core.Text{
+						ContentFunc: func() string { return rowText(items.Get()[r.Index()].id) },
+						StyleFunc:   func() core.Style { return core.Style{Height: core.Pt(items.Get()[r.Index()].h)} },
+					}
+				},
+			}
+		})
+		list := a.Find("id:list")
+		a.ScrollTo("id:list", core.Point{Y: 60})
+		row0Before := onScreen(t, a, list, 0)
+		row1Before := onScreen(t, a, list, 1)
+		if row0Before != -60 || row1Before != 40 {
+			t.Fatalf("initial screen Y: row 0 = %v, row 1 = %v, want -60, 40", row0Before, row1Before)
+		}
+
+		// Prepend above a surviving partially visible row 0.
+		items.Set(slices.Concat([]item{{100, 40}, {101, 130}}, items.GetUntracked()))
+		a.Settle()
+		if got0, got1 := onScreen(t, a, list, 0), onScreen(t, a, list, 1); got0 != row0Before || got1 != row1Before {
+			t.Fatalf("surviving partial top row drifted: row 0 = %v (want %v), row 1 = %v (want %v)", got0, row0Before, got1, row1Before)
+		}
+
+		// Now scroll so row 100 is partially exposed (Y=20) and replace it while prepending.
+		a.ScrollTo("id:list", core.Point{Y: 20})
+		row101Before := onScreen(t, a, list, 101)
+		if row101Before != 20 {
+			t.Fatalf("row 101 before = %v, want 20", row101Before)
+		}
+		cur := items.GetUntracked()
+		items.Set(slices.Concat([]item{{200, 35}, {201, 125}, {202, 55}}, cur[1:]))
+		a.Settle()
+		if got := onScreen(t, a, list, 101); got != row101Before {
+			t.Fatalf("successor row 101 moved from %v to %v (offset %v)", row101Before, got, list.Offset.Y)
+		}
+	})
+
+	// User scrolls while a slow page load is in flight; when the page lands and
+	// folds row 0, the latest visible reading row keeps its screen coordinates.
+	t.Run("ScrolledDuringSlowLoad", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			scrollTo  core.Points
+			watchItem int
+		}{
+			{"partial_row0", 70, 1},
+			{"scrolled_to_row3", 280, 3},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var items *core.Signal[[]item]
+				a := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+					items = core.NewSignalFunc(cx, makeItems(0, 30, 80), nil)
+					return core.List{
+						TestID:        "list",
+						Style:         core.Style{Height: core.Pt(400)},
+						Header:        core.View{Style: core.Style{Height: core.Pt(48)}},
+						Count:         func() int { return len(items.Get()) },
+						Key:           func(i int) any { return items.Get()[i].id },
+						EstimatedSize: 60,
+						Row: func(cx *core.Scope, r core.ListRow) core.Node {
+							return core.Text{
+								ContentFunc: func() string { return rowText(items.Get()[r.Index()].id) },
+								StyleFunc:   func() core.Style { return core.Style{Height: core.Pt(items.Get()[r.Index()].h)} },
+							}
+						},
+					}
+				})
+				list := a.Find("id:list")
+				a.ScrollTo("id:list", core.Point{Y: tc.scrollTo})
+				before := onScreen(t, a, list, tc.watchItem)
+				cur := items.GetUntracked()
+				items.Set(slices.Concat([]item{{100, 45}, {101, 130}, {102, 70}, {103, 55}}, cur[1:]))
+				a.Settle()
+				if got := onScreen(t, a, list, tc.watchItem); got != before {
+					t.Fatalf("row %d moved from %v to %v (offset %v)", tc.watchItem, before, got, list.Offset.Y)
+				}
+			})
+		}
+	})
+
+	// Equal-count replacement of row 0 keeps row 1 anchored when the replacement
+	// measures taller or back to original height, and clamps cleanly at 0 when shorter.
+	t.Run("EqualCountReplacement", func(t *testing.T) {
+		for _, tc := range []struct {
+			name       string
+			est        core.Points
+			oldH, newH core.Points
+			wantOffset core.Points
+			wantY      core.Points
+		}{
+			{"overest_same", 80, 40, 40, 0, 40},
+			{"overest_taller", 80, 40, 120, 80, 40},
+			{"underest_shorter", 50, 120, 100, 0, 100},
+			{"underest_taller", 50, 120, 200, 80, 120},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var items *core.Signal[[]item]
+				a := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+					init := makeItems(0, 30, 40)
+					init[0].h = tc.oldH
+					items = core.NewSignalFunc(cx, init, nil)
+					return core.List{
+						TestID:        "list",
+						Style:         core.Style{Height: core.Pt(400)},
+						Count:         func() int { return len(items.Get()) },
+						Key:           func(i int) any { return items.Get()[i].id },
+						EstimatedSize: tc.est,
+						Row: func(cx *core.Scope, r core.ListRow) core.Node {
+							return core.Text{
+								ContentFunc: func() string { return rowText(items.Get()[r.Index()].id) },
+								StyleFunc:   func() core.Style { return core.Style{Height: core.Pt(items.Get()[r.Index()].h)} },
+							}
+						},
+					}
+				})
+				list := a.Find("id:list")
+				cur := items.GetUntracked()
+				next := slices.Concat([]item{{999, tc.newH}}, cur[1:])
+				items.Set(next)
+				a.Settle()
+				if list.Offset.Y != tc.wantOffset || onScreen(t, a, list, 1) != tc.wantY {
+					t.Fatalf("offset=%v row1=%v, want %v, %v", list.Offset.Y, onScreen(t, a, list, 1), tc.wantOffset, tc.wantY)
+				}
+			})
+		}
+	})
+
+	// Deleting row 0 at or near the top clamps offset at 0 instead of going negative.
+	t.Run("DeleteTopRowClampsOffset", func(t *testing.T) {
+		for _, startY := range []core.Points{0, 20} {
+			var items *core.Signal[[]item]
+			a := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				items = core.NewSignalFunc(cx, makeItems(0, 30, 50), nil)
+				return core.List{
+					TestID:        "list",
+					Style:         core.Style{Height: core.Pt(400)},
+					Count:         func() int { return len(items.Get()) },
+					Key:           func(i int) any { return items.Get()[i].id },
+					EstimatedSize: 50,
+					Row: func(cx *core.Scope, r core.ListRow) core.Node {
+						return core.Text{
+							ContentFunc: func() string { return rowText(items.Get()[r.Index()].id) },
+							StyleFunc:   func() core.Style { return core.Style{Height: core.Pt(items.Get()[r.Index()].h)} },
+						}
+					},
+				}
+			})
+			list := a.Find("id:list")
+			if startY > 0 {
+				a.ScrollTo("id:list", core.Point{Y: startY})
+			}
+			items.Set(slices.Clone(items.GetUntracked()[1:]))
+			a.Settle()
+			if list.Offset.Y != 0 || onScreen(t, a, list, 1) != 0 {
+				t.Fatalf("startY=%v: offset=%v row1=%v, want 0, 0", startY, list.Offset.Y, onScreen(t, a, list, 1))
+			}
+		}
+	})
+
+	// Inverted list with OnLoadMoreAtStart scrolled away from start keeps the
+	// next visible row in place when the first visible row is replaced.
+	t.Run("InvertedLoadsAtStartFallback", func(t *testing.T) {
+		var ids *core.Signal[[]int]
+		a := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			ids = core.NewSignalFunc(cx, makeIDs(40, 0), nil)
+			return core.List{
+				TestID:            "list",
+				Style:             core.Style{Height: core.Pt(400)},
+				Inverted:          true,
+				OnLoadMoreAtStart: func() {},
+				Count:             func() int { return len(ids.Get()) },
+				Key:               func(i int) any { return ids.Get()[i] },
+				EstimatedSize:     50,
+				Row: func(cx *core.Scope, r core.ListRow) core.Node {
+					return core.Text{
+						ContentFunc: func() string { return rowText(ids.Get()[r.Index()]) },
+						Style:       core.Style{Height: core.Pt(50)},
+					}
+				},
+			}
+		})
+		list := a.Find("id:list")
+		a.ScrollTo("id:list", core.Point{Y: list.Offset.Y - 300}) // natural=300, row 6 at natural start
+		before := onScreen(t, a, list, 7)
+		cur := ids.GetUntracked()
+		ids.Set(slices.Concat(makeIDs(10, 1000), cur[7:])) // replaces rows 0..6 including first visible row 6
+		a.Settle()
+		if got := onScreen(t, a, list, 7); got != before {
+			t.Fatalf("inverted row 7 moved from %v to %v", before, got)
+		}
+	})
+
+	// Multi-column list keeps the next visible row in place when the entire top row is replaced.
+	t.Run("MultiColumnFallback", func(t *testing.T) {
+		var items *core.Signal[[]item]
+		a := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			items = core.NewSignalFunc(cx, makeItems(0, 60, 40), nil)
+			return core.List{
+				TestID:        "list",
+				Style:         core.Style{Height: core.Pt(400), Width: core.Pt(300)},
+				NumColumns:    3,
+				Count:         func() int { return len(items.Get()) },
+				Key:           func(i int) any { return items.Get()[i].id },
+				EstimatedSize: 50,
+				Row: func(cx *core.Scope, r core.ListRow) core.Node {
+					return core.Text{
+						ContentFunc: func() string { return rowText(items.Get()[r.Index()].id) },
+						StyleFunc:   func() core.Style { return core.Style{Height: core.Pt(items.Get()[r.Index()].h)} },
+					}
+				},
+			}
+		})
+		list := a.Find("id:list")
+		a.ScrollTo("id:list", core.Point{Y: 20}) // row 0 [0,1,2] partially visible, row 1 [3,4,5] at Y=20
+		before := onScreen(t, a, list, 3)
+		if before != 20 {
+			t.Fatalf("item 3 before = %v, want 20", before)
+		}
+		cur := items.GetUntracked()
+		items.Set(slices.Concat([]item{{100, 80}, {101, 80}, {102, 80}, {103, 40}}, cur[3:]))
+		a.Settle()
+		if got := onScreen(t, a, list, 3); got != before {
+			t.Fatalf("grid item 3 moved from %v to %v (offset %v)", before, got, list.Offset.Y)
+		}
+	})
+}
