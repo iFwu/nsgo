@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"math"
 	"os"
 	"runtime"
 	"slices"
@@ -922,6 +923,146 @@ func TestTextWrapsWhereItMeasures(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestWrapSlackDoesNotShiftAlignment checks that wrapSlack preserves line
+// wrapping without shifting centered or end-aligned text and inline
+// attachments right by 0.25pt / 0.5pt.
+func TestWrapSlackDoesNotShiftAlignment(t *testing.T) {
+	t.Run("centered-attachment", func(t *testing.T) {
+		const boxW, attW, attH driver.Points = 720, 556, 352
+		at := &driver.AttributedText{
+			Text: string(driver.AttachmentRune),
+			Style: driver.TextStyle{
+				Font:  driver.Font{Size: 16},
+				Color: driver.RGB(0),
+				Align: driver.TextAlignCenter,
+			},
+			Attachments: []driver.TextAttachment{{
+				Offset: 0,
+				Size:   driver.Size{Width: attW, Height: attH},
+			}},
+		}
+		p := TextEngine{}.Prepare(at)
+		defer p.Release()
+		size := p.Measure(boxW)
+		l := p.Layout(driver.Size{Width: boxW, Height: size.Height}).(*Layout)
+		defer l.Release()
+
+		wantX := (boxW - attW) / 2 // 82.0pt, not 82.25pt
+		attBox, ok := l.Attachment(0)
+		if !ok {
+			t.Fatal("attachment not placed")
+		}
+		if math.Abs(float64(attBox.Origin.X-wantX)) > 1e-3 {
+			t.Errorf("Attachment(0).Origin.X = %v, want %v", attBox.Origin.X, wantX)
+		}
+		lines := l.TextLines()
+		if len(lines) != 1 || math.Abs(float64(lines[0].Bounds.Origin.X-wantX)) > 1e-3 {
+			t.Errorf("TextLines()[0].Bounds.Origin.X = %+v, want %v", lines, wantX)
+		}
+		if rects := l.RangeRects(0, 1, nil); len(rects) != 1 || math.Abs(float64(rects[0].Origin.X-wantX)) > 1e-3 {
+			t.Errorf("RangeRects(0, 1) = %+v, want Origin.X=%v", rects, wantX)
+		}
+	})
+
+	t.Run("aligned-text-oneLine-and-frame", func(t *testing.T) {
+		defer func() { oneLineFast = true }()
+		const boxW driver.Points = 300
+		cases := []struct {
+			name  string
+			align driver.TextAlign
+			rtl   bool
+			flush float64
+		}{
+			{"start-ltr", driver.TextAlignStart, false, 0},
+			{"center-ltr", driver.TextAlignCenter, false, 0.5},
+			{"center-rtl", driver.TextAlignCenter, true, 0.5},
+			{"end-ltr", driver.TextAlignEnd, false, 1},
+			{"start-rtl", driver.TextAlignStart, true, 1},
+			{"end-rtl", driver.TextAlignEnd, true, 0},
+		}
+		for _, tc := range cases {
+			for _, fast := range []bool{false, true} {
+				oneLineFast = fast
+				at := &driver.AttributedText{
+					Text: "Formula 123",
+					Style: driver.TextStyle{
+						Font:  driver.Font{Size: 16},
+						Color: driver.RGB(0),
+						Align: tc.align,
+						RTL:   tc.rtl,
+					},
+				}
+				p := TextEngine{}.Prepare(at)
+				size := p.Measure(boxW)
+				l := p.Layout(driver.Size{Width: boxW, Height: size.Height}).(*Layout)
+				lines := l.TextLines()
+				if len(lines) != 1 {
+					l.Release()
+					p.Release()
+					t.Fatalf("%s fast=%v: got %d lines, want 1", tc.name, fast, len(lines))
+				}
+				wantX := tc.flush * (float64(boxW) - float64(lines[0].Bounds.Size.Width))
+				if math.Abs(float64(lines[0].Bounds.Origin.X)-wantX) > 1e-2 {
+					t.Errorf("%s fast=%v: origin.X = %v, want %v (line width %v in box %v)", tc.name, fast, lines[0].Bounds.Origin.X, wantX, lines[0].Bounds.Size.Width, boxW)
+				}
+				l.Release()
+				p.Release()
+			}
+		}
+	})
+
+	t.Run("maxlines-aligned-consistently", func(t *testing.T) {
+		const boxW driver.Points = 140
+		for _, mode := range []driver.EllipsizeMode{driver.EllipsizeTail, driver.EllipsizeClip} {
+			at := &driver.AttributedText{
+				Text:      "Short\nEarth Science Weekly Magazine",
+				MaxLines:  2,
+				Ellipsize: mode,
+				Style: driver.TextStyle{
+					Font:  driver.Font{Size: 13},
+					Color: driver.RGB(0),
+					Align: driver.TextAlignCenter,
+				},
+			}
+			p := TextEngine{}.Prepare(at)
+			size := p.Measure(boxW)
+			l := p.Layout(driver.Size{Width: boxW, Height: size.Height}).(*Layout)
+			lines := l.TextLines()
+			if len(lines) != 2 {
+				l.Release()
+				p.Release()
+				t.Fatalf("mode=%v: got %d lines, want 2", mode, len(lines))
+			}
+			want0 := 0.5 * (float64(boxW) - float64(lines[0].Bounds.Size.Width))
+			if math.Abs(float64(lines[0].Bounds.Origin.X)-want0) > 1e-2 {
+				t.Errorf("mode=%v line 0 origin.X = %v, want %v", mode, lines[0].Bounds.Origin.X, want0)
+			}
+			l.Release()
+			p.Release()
+		}
+	})
+
+	t.Run("centered-wrap-preserved-within-slack", func(t *testing.T) {
+		at := &driver.AttributedText{
+			Text: "Earth Science Weekly",
+			Style: driver.TextStyle{
+				Font:  driver.Font{Size: 13},
+				Color: driver.RGB(0),
+				Align: driver.TextAlignCenter,
+			},
+		}
+		p := TextEngine{}.Prepare(at)
+		defer p.Release()
+		width := p.Measure(driver.Auto).Width - 0.25
+		size := p.Measure(width)
+		l := p.Layout(driver.Size{Width: width, Height: size.Height}).(*Layout)
+		defer l.Release()
+		if lines := l.TextLines(); len(lines) != 1 {
+			t.Errorf("centered text within wrapSlack wrapped to %d lines, want 1", len(lines))
+		}
+	})
 }
 
 // TestEmptyLineAfterHangingPunctuation lays out a paragraph whose last character, a CJK full stop, CoreText hangs past the frame's edge, then an empty line: the framesetter takes both breaks into the hanging line unless the empty line holds a character. Below the width the whole text measures, CoreText may wrap the paragraph's end instead of hanging it, as macOS 26.7.1 on x86_64 does. At the paragraph's own width and at the widths around it, the empty line stays a line of its own that the caret reaches, and spans and selections across it keep the text's offsets.
