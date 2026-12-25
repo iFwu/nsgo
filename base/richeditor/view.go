@@ -461,6 +461,7 @@ type rv struct {
 	revealScheduled      bool
 	lastSel              Selection
 	lastDoc              *Node
+	lastLineage, lastSeq uint64
 	goalX                float64
 	hasGoal              bool
 	lineUpstream         bool
@@ -502,9 +503,10 @@ func (p View) Render(cx *core.Scope) core.Node {
 	if core.Untracked(cx, cx.Env().ReadsAccessibilityDocuments) {
 		v.access = &spokenDocument{}
 	}
-	v.root = v.newBlock(s.State().Doc, nil)
-	v.sync(s.State())
-	v.lastSel, v.lastDoc = s.State().Selection, s.State().Doc
+	st0 := s.State()
+	v.root = v.newBlock(st0.Doc, nil)
+	v.sync(st0)
+	v.lastSel, v.lastDoc, v.lastLineage, v.lastSeq = st0.Selection, st0.Doc, st0.lineage, st0.seq
 	h := &viewHandle{focus: v.sinkRef.Focus, blur: v.sinkRef.Blur, geometry: v, caretAt: v.caretAt, page: v,
 		dragBlock: v.dragBlock, dragTo: v.dragTo, endDrag: v.endDrag, cancelDrag: v.cancelDrag, nextWord: v.cx.NextWord,
 		hidden: v.hiddenRanges, unfold: v.unfold}
@@ -1085,7 +1087,8 @@ func (v *rv) changed(st *State, trs []*Transaction) {
 	if v.flushing {
 		v.dirty = true
 	} else {
-		if !v.startingComposition && st.Doc != v.lastDoc && v.composing.GetUntracked() != "" && (len(trs) == 0 || !sameCaretText(v.lastDoc, v.lastSel, st.Doc, st.Selection)) {
+		derived := len(trs) > 0 || (v.lastLineage != 0 && st.lineage == v.lastLineage && st.seq > v.lastSeq)
+		if !v.startingComposition && st.Doc != v.lastDoc && v.composing.GetUntracked() != "" && (!derived || !sameCaretText(v.lastDoc, v.lastSel, st.Doc, st.Selection)) {
 			v.endCompositionForApp()
 		}
 		if st.Doc != v.lastDoc || !st.Selection.Eq(v.lastSel) {
@@ -1121,7 +1124,7 @@ func (v *rv) changed(st *State, trs []*Transaction) {
 	if v.p.OnSelectionChange != nil && !st.Selection.Eq(v.lastSel) {
 		v.p.OnSelectionChange(st.Selection)
 	}
-	v.lastSel, v.lastDoc = st.Selection, st.Doc
+	v.lastSel, v.lastDoc, v.lastLineage, v.lastSeq = st.Selection, st.Doc, st.lineage, st.seq
 }
 
 const (
