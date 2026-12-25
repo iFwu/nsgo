@@ -454,6 +454,72 @@ func TestTypingSameTextAfterCompositionReset(t *testing.T) {
 	}
 }
 
+func TestUpdateStateEndsActiveComposition(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		initial    string
+		replace    string
+		lateCommit bool
+	}{
+		{"empty_doc_inline_sink", "", "", false},
+		{"empty_doc_late_commit", "", "", true},
+		{"same_text_at_caret_late_commit", "hello", "hello", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testFullSession(t, tc.initial+"\n")
+			var ref Ref
+			app := nsgotest.Start(t, func(*core.Scope) core.Node {
+				return View{Editor: s, Ref: &ref, AutoFocus: true, Style: core.Style{Width: core.Pt(400), Height: core.Pt(300)}}
+			}, nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+			app.Post(func() { s.Dispatch(s.State().Tr().SetSelection(SelectionAtEnd(s.State().Doc))) })
+			app.Settle()
+
+			const field = "role:textbox"
+			app.Compose(field, "ni")
+			if !tc.lateCommit {
+				app.Post(func() { ref.v.sinkChanged(tc.initial + "ni") })
+				app.Settle()
+			}
+			if got := ref.v.composing.GetUntracked(); got != "ni" {
+				t.Fatalf("expected active composition %q, got %q", "ni", got)
+			}
+
+			// App replaces the entire Session state (e.g. draft reset or switch),
+			// notifying subscribers with nil transactions.
+			app.Post(func() {
+				nextSess := testFullSession(t, tc.replace+"\n")
+				nextSess.Dispatch(nextSess.State().Tr().SetSelection(SelectionAtEnd(nextSess.State().Doc)))
+				s.UpdateState(nextSess.State())
+				if tc.lateCommit {
+					ref.v.sinkChanged(tc.replace + "ni")
+				}
+			})
+			app.Settle()
+
+			if got := ref.v.composing.GetUntracked(); got != "" {
+				t.Fatalf("composition did not end on UpdateState: %q", got)
+			}
+			if got := app.Find(field).Composing; got != "" {
+				t.Fatalf("native field still composing after UpdateState: %q", got)
+			}
+			if got := s.Text(); got != tc.replace {
+				t.Fatalf("late composition leaked after UpdateState: got %q, want %q", got, tc.replace)
+			}
+			if !ref.v.focused.GetUntracked() {
+				t.Fatal("editor lost focus after UpdateState")
+			}
+
+			// Selection and clean typing work on the new state.
+			app.Post(func() { s.Dispatch(s.State().Tr().SetSelection(SelectionAtEnd(s.State().Doc))) })
+			app.Settle()
+			app.Type(field, "X")
+			if got := s.Text(); got != tc.replace+"X" {
+				t.Fatalf("typing after UpdateState gave %q, want %q", got, tc.replace+"X")
+			}
+		})
+	}
+}
+
 func TestAppChangeElsewhereLeavesCompositionActive(t *testing.T) {
 	s := testFullSession(t, "first\n\nsecond\n")
 	var ref Ref

@@ -1085,7 +1085,7 @@ func (v *rv) changed(st *State, trs []*Transaction) {
 	if v.flushing {
 		v.dirty = true
 	} else {
-		if !v.startingComposition && st.Doc != v.lastDoc && v.composing.GetUntracked() != "" && !sameCaretText(v.lastDoc, v.lastSel, st.Doc, st.Selection) {
+		if !v.startingComposition && st.Doc != v.lastDoc && v.composing.GetUntracked() != "" && (len(trs) == 0 || !sameCaretText(v.lastDoc, v.lastSel, st.Doc, st.Selection)) {
 			v.endCompositionForApp()
 		}
 		if st.Doc != v.lastDoc || !st.Selection.Eq(v.lastSel) {
