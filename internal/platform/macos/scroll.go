@@ -1120,7 +1120,12 @@ func (v *view) scrollBy(d driver.Point) {
 	case onThumb:
 		p.from += by
 	case wheeling:
-		p.raw += by
+		if p.gesture && !v.zooms() {
+			lo, hi := v.limits()
+			p.raw = rawForGoal(p.raw+by, v.goal()+by, lo, hi, v.viewport(), !s.config.Behavior.NoBounces)
+		} else {
+			p.raw += by
+		}
 	case easing:
 		p.from += by
 		p.to += by
@@ -1130,13 +1135,48 @@ func (v *view) scrollBy(d driver.Point) {
 	s.resampled.Shift(by)
 	at := s.at
 	if v.zooms() {
-		s.phase.rawAt.X, s.phase.rawAt.Y = s.phase.rawAt.X+d.X, s.phase.rawAt.Y+d.Y
 		at.X, at.Y = at.X+d.X, at.Y+d.Y
+		if p := &s.phase; p.kind == wheeling && p.gesture {
+			bounces := !s.config.Behavior.NoBounces
+			xlo, xhi := v.axisLimits(true, s.zoom)
+			ylo, yhi := v.axisLimits(false, s.zoom)
+			p.rawAt.X = rawForGoal(p.rawAt.X+d.X, at.X, xlo, xhi, v.frame.Size.Width, bounces)
+			p.rawAt.Y = rawForGoal(p.rawAt.Y+d.Y, at.Y, ylo, yhi, v.frame.Size.Height, bounces)
+		} else {
+			s.phase.rawAt.X, s.phase.rawAt.Y = s.phase.rawAt.X+d.X, s.phase.rawAt.Y+d.Y
+		}
 	} else {
 		v.setMain(&at, v.pos()+by)
 	}
 	v.placeZoom(at, s.zoom, false)
 	v.reportScroll()
+}
+
+// rawForGoal returns the pre-rubber-band offset that scrollbar.Dragged maps to
+// goal within [lo, hi], keeping raw unchanged when it already maps there.
+func rawForGoal(raw, goal, lo, hi, dim driver.Points, bounces bool) driver.Points {
+	if abs(scrollbar.Dragged(raw, lo, hi, dim, bounces)-goal) <= 0.01 {
+		return raw
+	}
+	if !bounces || goal >= lo && goal <= hi {
+		return goal
+	}
+	d := float64(max(dim, 1))
+	if goal < lo {
+		if over := float64(lo - goal); over < d {
+			if inv := driver.Points(over * d / (0.55 * (d - over))); !math.IsInf(float64(inv), 0) {
+				return lo - inv
+			}
+		}
+	}
+	if goal > hi {
+		if over := float64(goal - hi); over < d {
+			if inv := driver.Points(over * d / (0.55 * (d - over))); !math.IsInf(float64(inv), 0) {
+				return hi + inv
+			}
+		}
+	}
+	return goal
 }
 
 // reveal scrolls the scroll views around v, animated, so that it shows, as
@@ -1491,8 +1531,9 @@ func (v *view) wheelBy(dx, dy driver.Points, at time.Duration) {
 	var to driver.Points
 	if p.gesture {
 		// Trackpads stretch past the edges, as macOS's do.
-		p.raw += d
-		to = scrollbar.Dragged(p.raw, lo, hi, v.viewport(), !s.config.Behavior.NoBounces)
+		bounces := !s.config.Behavior.NoBounces
+		p.raw = rawForGoal(p.raw, v.goal(), lo, hi, v.viewport(), bounces) + d
+		to = scrollbar.Dragged(p.raw, lo, hi, v.viewport(), bounces)
 	} else {
 		// Past an edge (the spinner's room), wheels only move back.
 		to = min(max(pos+d, min(lo, pos)), max(hi, pos))
