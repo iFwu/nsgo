@@ -318,3 +318,84 @@ func TestDynamicHandsAViewMenuOn(t *testing.T) {
 		}
 	}
 }
+
+func TestDynamicDoesNotHandOnHideCaretInputs(t *testing.T) {
+	var step *Signal[int]
+	h := newHost(t, Size{Width: 200, Height: 200}, func(cx *Scope) Node {
+		step = NewSignal(cx, 0)
+		return View{Children: []Node{Dynamic(func(cx *Scope) Node {
+			switch step.Get() {
+			case 0, 1:
+				return Input{TestID: "field", HideCaret: true}
+			case 2, 3:
+				return Input{TestID: "field"}
+			default:
+				return Input{TestID: "field", HideCaret: true}
+			}
+		})}}
+	})
+	defer h.root.Dispose()
+	h.commit()
+
+	id0 := h.find("field").id
+	h.tree.Dispatch(driver.Event{Kind: driver.EventFocus, ID: id0})
+	h.commit()
+	if h.tree.focus == nil || h.tree.focus.id != id0 {
+		t.Fatalf("initial HideCaret field not focused")
+	}
+
+	// HideCaret -> HideCaret must mount a fresh native sink rather than handing focus on silently.
+	step.Set(1)
+	b := h.commit()
+	id1 := h.find("field").id
+	if id1 == id0 {
+		t.Fatalf("HideCaret -> HideCaret reused view ID %d", id0)
+	}
+	if h.tree.focus != nil && h.tree.focus.id == id1 {
+		t.Fatalf("HideCaret -> HideCaret silently carried focus onto new sink %d", id1)
+	}
+	if k := kinds(b); k[driver.ItemCreate] != 1 || k[driver.ItemDelete] != 1 {
+		t.Fatalf("HideCaret -> HideCaret batch = %v, want 1 create and 1 delete", k)
+	}
+
+	// HideCaret -> visible must not hand on.
+	step.Set(2)
+	b = h.commit()
+	id2 := h.find("field").id
+	if id2 == id1 {
+		t.Fatalf("HideCaret -> visible reused view ID %d", id1)
+	}
+	if k := kinds(b); k[driver.ItemCreate] != 1 || k[driver.ItemDelete] != 1 {
+		t.Fatalf("HideCaret -> visible batch = %v, want 1 create and 1 delete", k)
+	}
+
+	// Visible -> visible still hands on and keeps focus.
+	h.tree.Dispatch(driver.Event{Kind: driver.EventFocus, ID: id2})
+	h.commit()
+	step.Set(3)
+	b = h.commit()
+	id3 := h.find("field").id
+	if id3 != id2 {
+		t.Fatalf("visible -> visible did not reuse view ID: %d -> %d", id2, id3)
+	}
+	if h.tree.focus == nil || h.tree.focus.id != id3 {
+		t.Fatalf("visible -> visible lost focus")
+	}
+	if k := kinds(b); k[driver.ItemCreate] != 0 || k[driver.ItemDelete] != 0 {
+		t.Fatalf("visible -> visible batch = %v, want 0 create/delete", k)
+	}
+
+	// Visible -> HideCaret must not hand on.
+	step.Set(4)
+	b = h.commit()
+	id4 := h.find("field").id
+	if id4 == id3 {
+		t.Fatalf("visible -> HideCaret reused view ID %d", id3)
+	}
+	if h.tree.focus != nil && h.tree.focus.id == id4 {
+		t.Fatalf("visible -> HideCaret silently carried focus onto HideCaret sink %d", id4)
+	}
+	if k := kinds(b); k[driver.ItemCreate] != 1 || k[driver.ItemDelete] != 1 {
+		t.Fatalf("visible -> HideCaret batch = %v, want 1 create and 1 delete", k)
+	}
+}

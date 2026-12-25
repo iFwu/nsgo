@@ -111,7 +111,8 @@ func sameView(o, n *node) bool {
 // says why each is made again).
 func handsOn(n *node) bool {
 	if n.kind == 0 || n.deleted || n.hasFlag(flagElement) || n.headerView || n.inputBar || n.isStack ||
-		n.style.Animated != nil || (n.text != nil && n.text.attachments > 0) {
+		n.style.Animated != nil || (n.text != nil && n.text.attachments > 0) ||
+		(n.input != nil && n.input.config.HideCaret) {
 		return false
 	}
 	x := n.nodeExtra
