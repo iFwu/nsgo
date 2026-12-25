@@ -61,8 +61,9 @@ func (v *rv) sinkView() core.Node {
 		OnCaretDrag:       v.caretDragged,
 		OnCompositionChange: func(c core.Composition) {
 			v.resettingComposition = false
-			if c.Composing {
+			if c.Composing && c.Text != "" {
 				v.setComposition(c.Text, c.Selection, c.HasSelection, c.Clauses)
+				v.notifyCurrentComposition()
 				return
 			}
 			if v.composing.GetUntracked() == "" {
@@ -70,6 +71,7 @@ func (v *rv) sinkView() core.Node {
 			}
 			v.setComposition("", core.TextRange{}, false, nil)
 			v.flushSink(true)
+			v.notifyCompositionEnded()
 		},
 		OnFocus: func() {
 			v.focused.Set(true)
@@ -81,6 +83,7 @@ func (v *rv) sinkView() core.Node {
 		OnBlur: func() {
 			v.focused.Set(false)
 			v.closeEditMenu()
+			v.notifyCompositionEnded()
 			v.clearSink()
 			if v.p.OnBlur != nil {
 				v.p.OnBlur()
@@ -188,6 +191,36 @@ func (v *rv) endCompositionForApp() {
 	// Record what the platform currently holds so syncSink replaces it with the new document's window even if v.typed already matched the new text.
 	v.typed = v.sink.GetUntracked()
 	v.sinkRef.CommitComposition()
+	v.notifyCompositionEnded()
+}
+
+func (v *rv) notifyCurrentComposition() {
+	text := v.composing.GetUntracked()
+	if text == "" {
+		v.notifyCompositionEnded()
+		return
+	}
+	v.compNotified = true
+	if v.p.OnCompositionChange == nil {
+		return
+	}
+	v.p.OnCompositionChange(core.Composition{
+		Composing:    true,
+		Text:         text,
+		Selection:    v.compSel,
+		HasSelection: v.compHasSel,
+		Clauses:      slices.Clone(v.compClauses),
+	})
+}
+
+func (v *rv) notifyCompositionEnded() {
+	if !v.compNotified {
+		return
+	}
+	v.compNotified = false
+	if v.p.OnCompositionChange != nil {
+		v.p.OnCompositionChange(core.Composition{})
+	}
 }
 
 // sameCaretText reports whether the text around the caret in newDoc/newSel

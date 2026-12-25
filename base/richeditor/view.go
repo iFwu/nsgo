@@ -141,6 +141,10 @@ type View struct {
 	// the session.
 	OnChange          func(revision int)
 	OnSelectionChange func(s Selection)
+	// OnCompositionChange receives input-method composition state transitions
+	// (start, updates, commit, cancel, app-triggered end, blur and unmount
+	// cleanup), matching core.Input.OnCompositionChange.
+	OnCompositionChange func(core.Composition)
 	// OnPasteFiles receives pasted files and images, which insert nothing.
 	OnPasteFiles func(paths []string)
 	// OnFileDrop, OnFileDragEnter and OnFileDragLeave are its view's, as a
@@ -427,6 +431,7 @@ type rv struct {
 	compSel           core.TextRange
 	compHasSel        bool
 	compClauses       []core.CompositionClause
+	compNotified      bool
 	typed             string
 	// Ignore a pending platform commit only until the composition ends. The next ordinary edit may contain exactly the same text.
 	resettingComposition bool
@@ -513,6 +518,7 @@ func (p View) Render(cx *core.Scope) core.Node {
 	s.views = append(s.views, h)
 	stop := s.Subscribe(func(st *State, trs []*Transaction) { v.changed(st, trs) })
 	cx.Cleanup(func() {
+		v.notifyCompositionEnded()
 		stop()
 		s.views = slices.DeleteFunc(s.views, func(o *viewHandle) bool { return o == h })
 		if p.Ref != nil && p.Ref.v == v {
