@@ -327,3 +327,196 @@ func TestShorterBoxKeepsTheInnerCaretInView(t *testing.T) {
 		t.Fatalf("the inner caret %v is outside the shorter box", caret)
 	}
 }
+
+func TestViewOnCompositionChange(t *testing.T) {
+	t.Run("start update offset-zero commit and doc ordering", func(t *testing.T) {
+		s, err := NewSession(SessionConfig{Extensions: StarterKit(StarterOptions{})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		type record struct {
+			comp    core.Composition
+			docText string
+		}
+		var got []record
+		app := nsgotest.Start(t, func(*core.Scope) core.Node {
+			return View{
+				Editor:    s,
+				TestID:    "rich",
+				AutoFocus: true,
+				OnCompositionChange: func(c core.Composition) {
+					got = append(got, record{comp: c, docText: s.State().Doc.TextContent()})
+				},
+				Style: core.Style{Width: core.Pt(400), Height: core.Pt(120)},
+			}
+		}, nsgotest.Size(400, 200))
+		app.Settle()
+
+		sink := app.Find("role:textbox")
+		clauses := []core.CompositionClause{
+			{Range: core.TextRange{Start: 0, End: 5}, Underline: core.CompositionUnderlineSolid, Thick: true},
+			{Range: core.TextRange{Start: 5, End: 8}, Underline: core.CompositionUnderlineSolid},
+		}
+		app.Report(nsgotest.Event{
+			Kind:                    nsgotest.EventCompositionChange,
+			ID:                      sink.ID,
+			Text:                    "zhongwen",
+			CompositionSelection:    core.TextRange{Start: 8, End: 8},
+			HasCompositionSelection: true,
+			Clauses:                 clauses,
+		})
+		app.Report(nsgotest.Event{
+			Kind:                    nsgotest.EventCompositionChange,
+			ID:                      sink.ID,
+			Text:                    "zhongwen",
+			CompositionSelection:    core.TextRange{Start: 0, End: 0},
+			HasCompositionSelection: true,
+			Clauses:                 clauses,
+		})
+		app.Type("role:textbox", "中文")
+		app.Report(nsgotest.Event{
+			Kind:     nsgotest.EventCompositionChange,
+			ID:       sink.ID,
+			Finished: true,
+		})
+		// Duplicate finished event when idle must not fire again.
+		app.Report(nsgotest.Event{
+			Kind:     nsgotest.EventCompositionChange,
+			ID:       sink.ID,
+			Finished: true,
+		})
+
+		if len(got) != 3 {
+			t.Fatalf("got %d composition callbacks, want 3: %+v", len(got), got)
+		}
+		if !got[0].comp.Composing || got[0].comp.Text != "zhongwen" || !got[0].comp.HasSelection || got[0].comp.Selection != (core.TextRange{Start: 8, End: 8}) || len(got[0].comp.Clauses) != 2 {
+			t.Fatalf("start callback = %+v", got[0])
+		}
+		if !got[1].comp.Composing || got[1].comp.Text != "zhongwen" || !got[1].comp.HasSelection || got[1].comp.Selection != (core.TextRange{Start: 0, End: 0}) {
+			t.Fatalf("offset-0 callback = %+v", got[1])
+		}
+		if got[2].comp.Composing || got[2].comp.Text != "" || got[2].docText != "中文" {
+			t.Fatalf("commit callback = %+v, want Composing=false with committed docText", got[2])
+		}
+	})
+
+	t.Run("selection replacement cancel app reset blur unmount and reentry", func(t *testing.T) {
+		s, err := NewSession(SessionConfig{Extensions: StarterKit(StarterOptions{}), Markdown: "hello world"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var (
+			ref          Ref
+			mounted      *core.Signal[bool]
+			reenterReset bool
+			events       []core.Composition
+			docOnStart   string
+		)
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			mounted = core.NewSignal(cx, true)
+			return core.Show{
+				When: mounted.Get,
+				Then: func(*core.Scope) core.Node {
+					return View{
+						Editor:    s,
+						Ref:       &ref,
+						TestID:    "rich",
+						AutoFocus: true,
+						OnCompositionChange: func(c core.Composition) {
+							events = append(events, c)
+							if c.Composing && docOnStart == "" {
+								docOnStart = s.State().Doc.TextContent()
+							}
+							if reenterReset && c.Composing {
+								reenterReset = false
+								s.SetContent(s.State().Schema.TopNode.Create(nil, FragmentFrom(s.State().Schema.Nodes["paragraph"].Create(nil, nil, nil)), nil))
+							}
+						},
+						Style: core.Style{Width: core.Pt(400), Height: core.Pt(120)},
+					}
+				},
+			}
+		}, nsgotest.Size(400, 200))
+		app.Settle()
+
+		// 1. Selection replacement + cancel.
+		app.Post(func() { s.Run(SelectAll) })
+		app.Settle()
+		app.Compose("role:textbox", "ni")
+		app.Compose("role:textbox", "")
+		if len(events) != 2 || !events[0].Composing || events[0].Text != "ni" || events[1].Composing {
+			t.Fatalf("selection replace + cancel events = %+v", events)
+		}
+		if docOnStart != "" {
+			t.Fatalf("doc during start callback = %q, want empty after selection deletion", docOnStart)
+		}
+
+		// 2. App-triggered doc change (SetContent and empty-to-empty UpdateState) ends composition once;
+		// late platform finish does not duplicate.
+		events = nil
+		app.Post(func() {
+			st := s.State()
+			s.Dispatch(st.Tr().InsertText("abc", 1, 1))
+		})
+		app.Settle()
+		app.Compose("role:textbox", "zhong")
+		app.Post(func() {
+			s.SetContent(s.State().Schema.TopNode.Create(nil, FragmentFrom(s.State().Schema.Nodes["paragraph"].Create(nil, nil, nil)), nil))
+		})
+		app.Settle()
+		app.Compose("role:textbox", "")
+		if len(events) != 2 || !events[0].Composing || events[1].Composing {
+			t.Fatalf("app reset events = %+v, want [start, end]", events)
+		}
+
+		events = nil
+		app.Compose("role:textbox", "emptyreset")
+		app.Post(func() {
+			st := s.State()
+			doc := st.Schema.TopNode.Create(nil, FragmentFrom(st.Schema.Nodes["paragraph"].Create(nil, nil, nil)), nil)
+			fresh, err := NewState(StateConfig{Schema: st.Schema, Doc: doc, Selection: SelectionAtEnd(doc), Plugins: st.Plugins})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			s.UpdateState(fresh)
+		})
+		app.Settle()
+		if len(events) != 2 || !events[0].Composing || events[1].Composing {
+			t.Fatalf("empty-to-empty UpdateState events = %+v, want [start, end]", events)
+		}
+
+		// 3. Direct blur without EventCompositionChange(Finished) notifies end once, and late finish does not duplicate.
+		events = nil
+		sink := app.Find("role:textbox")
+		app.Compose("role:textbox", "blur")
+		app.Report(nsgotest.Event{Kind: nsgotest.EventBlur, ID: sink.ID})
+		app.Report(nsgotest.Event{Kind: nsgotest.EventCompositionChange, ID: sink.ID, Finished: true})
+		if len(events) != 2 || !events[0].Composing || events[1].Composing {
+			t.Fatalf("direct blur events = %+v, want [start, end]", events)
+		}
+
+		// 4. Re-entrant doc replacement inside start callback ends cleanly without recursion.
+		events = nil
+		app.Post(func() {
+			ref.Focus()
+			st := s.State()
+			s.Dispatch(st.Tr().InsertText("xy", 1, 1))
+		})
+		app.Settle()
+		reenterReset = true
+		app.Compose("role:textbox", "re")
+		if len(events) != 2 || !events[0].Composing || events[1].Composing {
+			t.Fatalf("reentrant reset events = %+v, want [start, end]", events)
+		}
+
+		// 5. Unmount mid-composition notifies end once.
+		events = nil
+		app.Compose("role:textbox", "unmount")
+		app.Post(func() { mounted.Set(false) })
+		app.Settle()
+		if len(events) != 2 || !events[0].Composing || events[1].Composing {
+			t.Fatalf("unmount events = %+v, want [start, end]", events)
+		}
+	})
+}
