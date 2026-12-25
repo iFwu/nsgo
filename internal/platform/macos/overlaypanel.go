@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"structs"
+	"time"
 
 	"github.com/ebitengine/purego/objc"
 
@@ -342,9 +343,25 @@ func (p *overlayPanel) close() {
 	if p.owner != 0 {
 		p.owner.Send(sel("removeChildWindow:"), panel)
 	}
+	s.notePanelClosed(objc.Send[int](panel, sel("windowNumber")))
 	panel.Send(sel("orderOut:"), objc.ID(0))
 	panel.Send(selRelease)
 	followOverlayPanels()
+}
+
+// closedPanel is the window number of an overlay's panel and when it closed.
+type closedPanel struct {
+	number int
+	at     time.Duration
+}
+
+// notePanelClosed keeps number while the WindowServer's hit test may still find
+// the panel, which it does for some milliseconds after orderOut:.
+func (s *surface) notePanelClosed(number int) {
+	now := mediaTime()
+	s.closedPanels = append(slices.DeleteFunc(s.closedPanels, func(c closedPanel) bool {
+		return now-c.at > panelHitGrace
+	}), closedPanel{number, now})
 }
 
 // place moves p's panel over its overlay's frame and what it draws around

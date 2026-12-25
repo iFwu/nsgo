@@ -360,6 +360,7 @@ type surface struct {
 	batches          queue.Batches
 	views            []*view            // index is NodeID
 	movers           map[*view]struct{} // views following mouse moves
+	closedPanels     []closedPanel      // overlay panels just closed, which the WindowServer may still find
 	inside           map[*view]struct{} // views the mouse is over, and those a tracking area just reported it in
 	webOver          *view              // web view under the pointer, left when covered and nudged when uncovered
 	webs             map[*view]struct{} // web views, whose tracking area owners pick keeps filtered (guardWebTracking)
@@ -5210,12 +5211,20 @@ func (s *surface) windowVisibleAt(loc apple.CGPoint) bool {
 	if s.test != nil {
 		return true
 	}
-	if s.window == 0 || !objc.Send[bool](s.window, sel("isVisible")) ||
-		objc.Send[bool](s.window, sel("isMiniaturized")) || objc.Send[bool](nsApp(), sel("isHidden")) {
+	if s.window == 0 || !s.panelVisible() {
 		return false
 	}
 	point := objc.Send[apple.CGPoint](s.window, sel("convertPointToScreen:"), loc)
-	return s.ownsWindowNumber(windowNumberAtPoint(point, 0))
+	number := windowNumberAtPoint(point, 0)
+	// The WindowServer can still find an overlay's panel just after it went:
+	// what the pointer is over is below it.
+	for range s.closedPanels {
+		if !slices.ContainsFunc(s.closedPanels, func(c closedPanel) bool { return c.number == number }) {
+			break
+		}
+		number = windowNumberAtPoint(point, number)
+	}
+	return s.ownsWindowNumber(number)
 }
 
 // ownsWindowNumber reports whether number belongs to s.window or one of its

@@ -84,8 +84,12 @@ func TestPickChecksWindowOcclusionAndOwnership(t *testing.T) {
 		var front int
 		var calls int
 		prevLookup := windowNumberAtPoint
-		windowNumberAtPoint = func(apple.CGPoint, int) int {
+		var below map[int]int // what is under a window, by its number
+		windowNumberAtPoint = func(_ apple.CGPoint, under int) int {
 			calls++
+			if under != 0 {
+				return below[under]
+			}
 			return front
 		}
 		defer func() { windowNumberAtPoint = prevLookup }()
@@ -179,6 +183,26 @@ func TestPickChecksWindowOcclusionAndOwnership(t *testing.T) {
 		if !box.over {
 			t.Fatal("owned overlayPanel window number was rejected by pickHere")
 		}
+
+		// 6b. A panel just closed, which the WindowServer still finds, does not cover the view below it.
+		front = winNum + 9999
+		s.pickHere()
+		if box.over {
+			t.Fatal("covered pickHere before the panel closes left the view hovered")
+		}
+		panelWin.Send(sel("retain")) // close releases the panel, which the defer above does too
+		fakePanel.close()
+		front, below = panelNum, map[int]int{panelNum: winNum}
+		s.pickHere()
+		if !box.over {
+			t.Fatal("a panel just closed still covered the view below it")
+		}
+		below[panelNum] = winNum + 9999
+		s.pickHere()
+		if box.over {
+			t.Fatal("another window below a panel just closed did not cover the view")
+		}
+		below = nil
 
 		// 7. Pointer outside the window (hit == 0) does not query WindowServer.
 		front = winNum + 9999
@@ -576,14 +600,18 @@ func runCoveredHoverTargetProcess(t *testing.T) {
 			mouseScreen   apple.CGPoint
 			pointerWinLoc apple.CGPoint
 			leftCenterPt  apple.CGPoint
-			liveMouse     bool
 			contentRect   apple.CGRect
 		)
 		onMainSync(func() {
 			nsApp().Send(sel("activateIgnoringOtherApps:"), true)
 			surf.window.Send(sel("makeKeyAndOrderFront:"), objc.ID(0))
-			mouseScreen = objc.Send[apple.CGPoint](objc.ID(apple.Class("NSEvent")), sel("mouseLocation"))
-			// Place Window A so the right half center (225, 100) sits directly under the real mouse cursor.
+			// The test's pointer rests over the right half's center (225, 100). The windows stay in the half of the screen the real mouse is not in, whose own enters and exits would decide the result.
+			mouse := objc.Send[apple.CGPoint](objc.ID(apple.Class("NSEvent")), sel("mouseLocation"))
+			screen := objc.Send[apple.CGRect](objc.ID(apple.Class("NSScreen")).Send(sel("mainScreen")), sel("visibleFrame"))
+			mouseScreen = apple.CGPoint{X: screen.Origin.X + screen.Size.Width/4, Y: screen.Origin.Y + screen.Size.Height/2}
+			if mouse.X < screen.Origin.X+screen.Size.Width/2 {
+				mouseScreen.X += screen.Size.Width / 2
+			}
 			wantContent := apple.Rect(mouseScreen.X-225, mouseScreen.Y-100, 300, 200)
 			frameRect := objc.Send[apple.CGRect](surf.window, sel("frameRectForContentRect:"), wantContent)
 			surf.window.Send(sel("setFrame:display:"), frameRect, true)
@@ -591,24 +619,15 @@ func runCoveredHoverTargetProcess(t *testing.T) {
 			contentRect = objc.Send[apple.CGRect](surf.window, sel("contentRectForFrameRect:"), actualFrame)
 			winA = objc.Send[int](surf.window, sel("windowNumber"))
 
-			mLoc := objc.Send[apple.CGPoint](surf.window, sel("mouseLocationOutsideOfEventStream"))
-			hit := surf.hitAt(mLoc)
-			liveMouse = covers(rightV, hit)
-			if liveMouse {
-				pointerWinLoc = mLoc
-			} else {
-				pt := objc.Send[apple.CGPoint](surf.native, sel("convertPoint:toView:"), apple.CGPoint{X: 225, Y: 100}, objc.ID(0))
-				p := pt
-				surf.testPointer = &p
-				pointerWinLoc = pt
-				mouseScreen = objc.Send[apple.CGPoint](surf.window, sel("convertPointToScreen:"), pt)
-			}
+			pointerWinLoc = objc.Send[apple.CGPoint](surf.native, sel("convertPoint:toView:"), apple.CGPoint{X: 225, Y: 100}, objc.ID(0))
+			surf.testPointer = &pointerWinLoc
+			mouseScreen = objc.Send[apple.CGPoint](surf.window, sel("convertPointToScreen:"), pointerWinLoc)
 			leftLocal := objc.Send[apple.CGPoint](surf.native, sel("convertPoint:toView:"), apple.CGPoint{X: 75, Y: 100}, objc.ID(0))
 			leftCenterPt = objc.Send[apple.CGPoint](surf.window, sel("convertPointToScreen:"), leftLocal)
 		})
 
-		t.Logf("setup: pidA=%d winA=%d pidB=%d winB=%d liveMouse=%t mouseScreen=(%.1f,%.1f) contentRect=%+v",
-			os.Getpid(), winA, cover.pid, cover.win, liveMouse, mouseScreen.X, mouseScreen.Y, contentRect)
+		t.Logf("setup: pidA=%d winA=%d pidB=%d winB=%d mouseScreen=(%.1f,%.1f) contentRect=%+v",
+			os.Getpid(), winA, cover.pid, cover.win, mouseScreen.X, mouseScreen.Y, contentRect)
 
 		if !waitUntil(2*time.Second, func() bool { return frontWinAt(mouseScreen) == winA }) {
 			done <- outcome{skip: fmt.Sprintf("WindowServer did not expose target winA=%d at (%.1f,%.1f); front=%d",
@@ -739,19 +758,6 @@ func runCoveredHoverTargetProcess(t *testing.T) {
 				active, frontWinAt(mouseScreen), cover.win, frontWinAt(leftCenterPt), winA, occ)}
 			return
 		}
-		if liveMouse {
-			if !waitUntil(2*time.Second, func() bool {
-				_, rOver, _, _, _ := readState()
-				return !rOver && rightLeave.Load() >= 1
-			}) {
-				_, rightOverAfterCover, _, _, occ3 := readState()
-				done <- outcome{err: fmt.Errorf("stage3a liveMouse cover did not clear hover before layout repick: rightOver=%t rightEnter=%d rightLeave=%d occVisible=%t",
-					rightOverAfterCover, rightEnter.Load(), rightLeave.Load(), occ3&windowOcclusionVisible != 0)}
-				return
-			}
-		} else {
-			time.Sleep(100 * time.Millisecond)
-		}
 		_, rightOverAfterCover, _, _, occ3 := readState()
 		t.Logf("stage3a (right after cover, before layout repick): rightOver=%t rightEnter=%d rightLeave=%d occVisible=%t",
 			rightOverAfterCover, rightEnter.Load(), rightLeave.Load(), occ3&windowOcclusionVisible != 0)
@@ -827,26 +833,9 @@ func runCoveredHoverTargetProcess(t *testing.T) {
 				frontWinAt(mouseScreen), winA)}
 			return
 		}
-		if liveMouse {
-			if !waitUntil(2*time.Second, func() bool {
-				_, rOver, fOver, _, _ := readState()
-				return rOver && fOver && rightEnter.Load() > enterAfterCover && freshEnter.Load() >= 1
-			}) {
-				_, overAuto, freshAuto, activeAuto, _ := readState()
-				done <- outcome{err: fmt.Errorf("stage4a liveMouse uncover did not auto-restore hover before layout repick: activeA=%t autoRight=%t autoFresh=%t rightEnter=%d(afterCover=%d) freshEnter=%d",
-					activeAuto, overAuto, freshAuto, rightEnter.Load(), enterAfterCover, freshEnter.Load())}
-				return
-			}
-		} else {
-			time.Sleep(120 * time.Millisecond)
-		}
 		_, overAuto, freshAuto, activeAuto, _ := readState()
 		t.Logf("stage4a (after uncover, before layout repick / mouse move): activeA=%t autoRight=%t autoFresh=%t rightEnter=%d freshEnter=%d",
 			activeAuto, overAuto, freshAuto, rightEnter.Load(), freshEnter.Load())
-		if liveMouse && activeAuto {
-			done <- outcome{err: errors.New("stage4a auto hover recovery stole focus back to Process A")}
-			return
-		}
 
 		// Trigger a layout repick while uncovered (Process A still unfocused): both right and fresh stay/recover hovered without stealing focus.
 		if err := triggerLayoutRepick(6, nil); err != nil {

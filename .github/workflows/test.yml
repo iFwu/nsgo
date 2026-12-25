@@ -716,7 +716,7 @@ jobs:
           "$NSGO" test -run '^TestWindowless(Shader|ConcurrentShader)' ./nsgotest -- -count=1
           "$NSGO" test -run '^TestOnMainExitPropagation$' ./internal/platform/macos -- -race
           "$NSGO" test -env NSGO_TEST_UNIFIED_LOG=1 ./internal/platform/applelog
-          "$NSGO" test ./internal/platform/macos -- -tags=nsgotest -skip '^(TestAccessoryWindowFullScreenNative|TestChildWindowFollowsParent|TestInputMethodCommitAndSinkCandidates|TestBackdropColorFiltersChangeWhatIsBehind|TestPanelsRemainVisibleWithoutAnOnscreenOwnerNative|TestOverlayShowsPastItsWindow|TestOverlayPanelTopNearMenuBarPress|TestCoveredWindowDoesNotHoverOnBackgroundRepick)$'
+          "$NSGO" test ./internal/platform/macos -- -tags=nsgotest -skip '^(TestAccessoryWindowFullScreenNative|TestChildWindowFollowsParent|TestInputMethodCommitAndSinkCandidates|TestBackdropColorFiltersChangeWhatIsBehind|TestPanelsRemainVisibleWithoutAnOnscreenOwnerNative|TestOverlayShowsPastItsWindow|TestOverlayPanelTopNearMenuBarPress|TestCoveredWindowDoesNotHoverOnBackgroundRepick|TestHoverReturnsAsOverlayPanelCloses)$'
       - name: Test native input isolation and terminal mouse routing
         run: |
           "$NSGO" test -target macos ./testdata/inputisolation
@@ -871,7 +871,7 @@ jobs:
           "$NSGO" test -target macos -offscreen ./internal/testhost/testdata/offscreen
       - name: Test the live windows
         # TestOverlayShowsPastItsWindow and TestOverlayPanelTopNearMenuBarPress press a row in an overlay's panel with a posted event: on an apple instance without a usable session the press reached the panel at a point off its row, as though the window server still had the panel at the screen's top left.
-        run: '"$NSGO" test -run ''^(TestAccessoryWindowFullScreenNative|TestChildWindowFollowsParent|TestInputMethodCommitAndSinkCandidates|TestBackdropColorFiltersChangeWhatIsBehind|TestPanelsRemainVisibleWithoutAnOnscreenOwnerNative|TestOverlayShowsPastItsWindow|TestOverlayPanelTopNearMenuBarPress|TestCoveredWindowDoesNotHoverOnBackgroundRepick)$'' ./internal/platform/macos -- -count=1 -tags=nsgotest'
+        run: '"$NSGO" test -run ''^(TestAccessoryWindowFullScreenNative|TestChildWindowFollowsParent|TestInputMethodCommitAndSinkCandidates|TestBackdropColorFiltersChangeWhatIsBehind|TestPanelsRemainVisibleWithoutAnOnscreenOwnerNative|TestOverlayShowsPastItsWindow|TestOverlayPanelTopNearMenuBarPress|TestCoveredWindowDoesNotHoverOnBackgroundRepick|TestHoverReturnsAsOverlayPanelCloses)$'' ./internal/platform/macos -- -count=1 -tags=nsgotest'
       - name: Test keyboard activation
         env:
           NSGO_TARGET_E2E: "1"
