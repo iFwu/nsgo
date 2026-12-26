@@ -62,6 +62,14 @@ func Each[T any, K comparable](items func() []T, key func(T) K,
 	return &each[T, K]{items: items, key: key, row: row}
 }
 
+// EachWithTarget is Each with a reactive key whose row must be built even
+// outside the viewport, so an effect can Reveal or Focus its Ref. The row's
+// native views still wait until needed. A missing key builds nothing.
+func EachWithTarget[T any, K comparable](items func() []T, key func(T) K, target func() K,
+	row func(cx *Scope, item func() T, index func() int) Node) Node {
+	return &each[T, K]{items: items, key: key, target: target, row: row}
+}
+
 // AfterEachRow returns a copy of node, an Each, that builds after's node after each of its rows, from the node the row built and under the row's scope, so it moves and goes with its row. For any other node it returns node and false. WrapRegion builds a node in place of each row instead.
 func AfterEachRow(node Node, after func(cx *Scope, row Node) Node) (Node, bool) {
 	if e, ok := node.(afterRows); ok {
@@ -140,10 +148,11 @@ func (e *each[T, K]) wrapBuilt(wrap func(cx *Scope, built Node) Node) Node {
 }
 
 type each[T any, K comparable] struct {
-	items func() []T
-	key   func(T) K
-	equal func(a, b T) bool
-	row   func(cx *Scope, item func() T, index func() int) Node
+	items  func() []T
+	key    func(T) K
+	equal  func(a, b T) bool
+	target func() K
+	row    func(cx *Scope, item func() T, index func() int) Node
 	// after builds what follows each row (AfterEachRow).
 	after func(cx *Scope, row Node) Node
 	// wrap builds what is mounted in place of each row (WrapRegion).
@@ -513,6 +522,16 @@ func (e *each[T, K]) mount(t *Tree, region *node, owner *Scope) {
 		t.placeholderSizers = append(t.placeholderSizers, st)
 	}
 	rows := map[K]*eachRow[T, K]{}
+	// A key change alone must not reconcile the list or update kept items.
+	var buildTarget func()
+	if st != nil && e.target != nil {
+		buildTarget = func() {
+			if r := rows[e.target()]; r != nil && r.st != nil {
+				owner.Untrack(func() { r.materializeRow(t) })
+			}
+		}
+		owner.renderEffect(buildTarget)
+	}
 	var extra []*eachRow[T, K] // rows of duplicate keys, built again each run
 	var order []*node
 	var gen uint64
@@ -620,6 +639,9 @@ func (e *each[T, K]) mount(t *Tree, region *node, owner *Scope) {
 			order = order[:0]
 			if st != nil && st.disabled && st.pending > 0 {
 				st.disablePlaceholders(t)
+			}
+			if buildTarget != nil && st.pending > 0 {
+				buildTarget()
 			}
 		})
 	})

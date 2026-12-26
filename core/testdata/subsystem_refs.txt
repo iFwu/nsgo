@@ -491,6 +491,7 @@ Dynamic.Render Node
 Dynamic.wrapBuilt Node
 Each Node
 EachFunc Node
+EachWithTarget Node
 NewPlaceholder Element
 NewPlaceholder Element.n
 NewPlaceholder NewElement
