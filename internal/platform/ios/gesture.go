@@ -64,6 +64,7 @@ var (
 
 func registerGestures() {
 	classPanGate = register("NsgoPanGate", apple.Class("UIGestureRecognizer"), nil, []objc.MethodDef{
+		{Cmd: sel("shouldReceiveEvent:"), Fn: receivePrimaryTouch},
 		{Cmd: sel("touchesBegan:withEvent:"), Fn: gateBegan},
 		{Cmd: sel("touchesMoved:withEvent:"), Fn: gateMoved},
 		{Cmd: sel("touchesEnded:withEvent:"), Fn: func(self objc.ID, _ objc.SEL, touches, _ objc.ID) {

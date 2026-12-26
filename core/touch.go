@@ -191,9 +191,9 @@ type touchState struct {
 	paths     map[int][]*node
 	responder *node
 	gesture   PanGesture
-	// blocking is the responder whose scroll views ItemBlockNative last
-	// stopped.
+	// blocking is the responder or long press holding native gestures back.
 	blocking *node
+	hold     *Touch // the first listener's TouchStart, until a pan or responder takes it
 	// last is the last touches, and about the finger they were about,
 	// for a pan the platform activates between them.
 	last  TouchEvent
@@ -233,6 +233,7 @@ func (t *Tree) touched(ev driver.Event) {
 	touchDefaults(&e)
 	lifted := e.Phase == TouchEnd || e.Phase == TouchCancel
 	if e.Phase == TouchStart {
+		s.hold = nil
 		if s.paths == nil {
 			s.paths = map[int][]*node{}
 		}
@@ -264,6 +265,9 @@ func (t *Tree) touched(ev driver.Event) {
 	}
 	if down == 0 {
 		s.last, s.about = TouchEvent{}, Touch{}
+	}
+	if s.responder == nil && (down == 0 || e.Phase == TouchStart && down == 1) {
+		t.blockNative(nil)
 	}
 	if r := s.responder; r != nil && e.Phase == TouchStart && !slices.ContainsFunc(e.Touches, func(p Touch) bool { return !p.Changed }) {
 		// Every finger went down just now: the platform lost the end of the
@@ -400,6 +404,7 @@ func (t *Tree) forgetLifted(e *TouchEvent) {
 	if e.Phase != TouchEnd && e.Phase != TouchCancel {
 		return
 	}
+	t.touches.hold = nil
 	for _, p := range e.Touches {
 		if p.Changed {
 			delete(t.touches.paths, p.ID)
@@ -554,6 +559,7 @@ func (t *Tree) negotiate(move bool, path []*node, about Touch, e *TouchEvent) {
 // when it claims on its pan.
 func (t *Tree) panActivated(n *node) {
 	s := &t.touches
+	s.hold = nil
 	c, ok := n.responder.panClaim()
 	if !ok || !n.alive() || n.props.Disabled || s.responder == n || len(s.last.Touches) == 0 {
 		return
@@ -650,6 +656,7 @@ func (t *Tree) grant(n *node, block bool, about Touch, e *TouchEvent) {
 	if s.responder.alive() {
 		t.setState(s.responder, statePressed, false)
 	}
+	s.hold = nil
 	t.cancelPress(n)
 	s.responder = n
 	s.gesture = beginGesture(e)
@@ -730,6 +737,35 @@ func (t *Tree) blockNative(n *node) {
 	t.changed = true
 }
 
+// WatchLongPress lets the first OnTouch listener watching a single
+// TouchStart arm a hold. It returns nil for the others, so nested holds
+// follow the touch path even when their timers would fire out of order.
+// Call the returned function when the hold matures. It cancels the press
+// and blocks native drags until lift, or returns false if the touch ended
+// or a pan or responder took it first.
+func (r *Ref) WatchLongPress(e TouchEvent) func() bool {
+	if e.Phase != TouchStart || len(e.Touches) != 1 || !r.placed() {
+		return nil
+	}
+	t, n, p := r.t, r.n, &e.Touches[0]
+	s := &t.touches
+	if s.hold != nil || !slices.Contains(s.paths[p.ID], n) {
+		return nil
+	}
+	s.hold = p
+	return func() bool {
+		if s.hold != p || !r.placed() || r.n != n {
+			return false
+		}
+		s.hold = nil
+		t.cancelPress(n)
+		if len(s.last.Touches) != 0 {
+			t.blockNative(n)
+		}
+		return true
+	}
+}
+
 // cancelPress ends an in-progress press on n, inside n, or enclosing n
 // without its release: trailing EventPressUp, EventPress and EventLongPress
 // for that press are dropped until the next press begins, and active styles
@@ -781,7 +817,7 @@ func (t *Tree) dropCancelledPress(ev driver.Event) bool {
 		}
 		return false
 	case driver.EventPressDown:
-		if t.touches.responder != nil {
+		if t.touches.responder != nil || t.touches.blocking != nil {
 			return t.pressCancelled(t.node(ev.ID))
 		}
 		t.touches.cancelled = nil

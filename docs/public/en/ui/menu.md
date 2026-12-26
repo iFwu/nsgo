@@ -39,7 +39,7 @@ ui.Menu{Trigger: ui.Button{Text: "View", Variant: ui.ButtonGhost}, Children: []c
 
 ## Context menus
 
-`ui.ContextMenu` opens items on a right-click, or a long press on touch screens (`NoLongPress` turns the touch hold off, and `AnchorAt` places a menu opened through `Open`):
+`ui.ContextMenu` opens at the pointer on a secondary click, including a Control-click on Mac or iPad. A click on a button or link inside the trigger opens the menu without pressing it. On touch screens a finger or pen can also hold for 400 ms. A drag that starts first cancels the hold, and once the menu opens, moving the finger leaves the trigger in place. Set `NoLongPress` to turn the hold off or `AnchorAt` to place a menu opened through `Open`.
 
 ```go preview=menu/context height=220
 ui.ContextMenu{Trigger: fileRow, Children: []core.Node{
