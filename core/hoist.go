@@ -952,7 +952,10 @@ func (t *Tree) onPixel(p Point) Point {
 	if r <= 0 {
 		r = 1
 	}
-	snap := func(v Points) Points { return Points(math.Floor(float64(v)*r+0.5) / r) }
+	snap := func(v Points) Points {
+		px := float64(v) * r
+		return Points(math.Floor(math.Round(px*64)/64+0.5) / r)
+	}
 	return Point{X: snap(p.X), Y: snap(p.Y)}
 }
 

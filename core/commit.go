@@ -514,8 +514,17 @@ func (t *Tree) commitRound(last bool) {
 		t.fullRound = true
 		t.measures.Clear()
 		for _, n := range t.nodes {
-			if n != nil && n.text != nil {
+			if n == nil {
+				continue
+			}
+			if n.text != nil {
 				n.text.releaseLaid()
+				if n.text.attachments > 0 {
+					n.text.resent = true
+				}
+			}
+			if n.attach != nil {
+				n.layoutDirty = true
 			}
 		}
 		t.relayoutAll()
@@ -1512,7 +1521,7 @@ func (t *Tree) placeAttachments(n *node, l driver.TextLayout) {
 		if ok {
 			b.Origin.X += n.text.shownBox.Origin.X
 			b.Origin.Y += n.text.shownBox.Origin.Y
-			t.setFrame(w, Bounds{Origin: b.Origin, Size: w.attach.shownSize()})
+			t.setFrame(w, Bounds{Origin: t.onPixel(b.Origin), Size: w.attach.shownSize()})
 		}
 	}
 }

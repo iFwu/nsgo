@@ -1342,22 +1342,6 @@ func createFramesetter(str uintptr, utf16Len int) uintptr {
 // off to compare.
 var oneLineFast = true
 
-// flushOf is where a paragraph of st aligns a line: 0 at the left, 1 at
-// the right.
-func flushOf(st driver.TextStyle) float64 {
-	start, end := 0.0, 1.0
-	if st.RTL {
-		start, end = 1, 0
-	}
-	switch st.Align {
-	case driver.TextAlignCenter:
-		return 0.5
-	case driver.TextAlignEnd:
-		return end
-	}
-	return start
-}
-
 // framesetter is p's, made on first use.
 func (p *prepared) framesetter() uintptr {
 	if p.fs == 0 {
@@ -1503,9 +1487,6 @@ func (p *prepared) indented(lines uintptr, n int, width float64) float64 {
 	}
 	return width
 }
-
-// wrapSlack is how much wider than its box Layout wraps a text, so that a box sized to a measured width rounding left a hair short still holds the lines measured. Measure wraps a bounded width there too, or a line only the slack fits would measure on two lines and draw on one.
-const wrapSlack = 0.5
 
 // withinSlack is width, a measure at maxWidth, kept to maxWidth where only the slack let it past.
 func withinSlack(width float64, maxWidth driver.Points) driver.Points {
@@ -1659,7 +1640,7 @@ func (p *prepared) Layout(size driver.Size) driver.TextLayout {
 }
 
 func (p *prepared) layout(size driver.Size) *Layout {
-	l := &Layout{utf16Len: p.utf16Len, height: float64(size.Height), text: p.text, toUTF8: p.toUTF8, pads: p.pads, shadow: p.shadow, strut: p.strut, hasHidden: p.hasHidden, antialiased: p.antialiased}
+	l := &Layout{utf16Len: p.utf16Len, height: float64(size.Height), slackShift: wrapSlackShift(p.style), text: p.text, toUTF8: p.toUTF8, pads: p.pads, shadow: p.shadow, strut: p.strut, hasHidden: p.hasHidden, antialiased: p.antialiased}
 	if p.emptyHeight > 0 {
 		return l
 	}
@@ -1676,6 +1657,7 @@ func (p *prepared) layout(size driver.Size) *Layout {
 		} else {
 			penX = ctLinePenOffsetForFlush(p.line, p.flush, width)
 		}
+		penX -= l.slackShift
 		l.origin0[0] = CGPoint{X: penX, Y: math.Round(p.ascent)}
 		l.metric0[0] = lineMetrics{ascent: p.ascent, descent: p.descent}
 		l.origins = l.origin0[:]
@@ -1731,6 +1713,7 @@ func (p *prepared) layout(size driver.Size) *Layout {
 	Release(rest)
 	l.shown, l.restStart = p.maxLines, r.Location
 	l.origins, l.metrics, _, _, _ = stackFrameLines(all, lines, p.maxLines, tall, p.strut)
+	l.applySlackShift(l.origins)
 	if l.truncated != 0 && p.ellipsize != driver.EllipsizeClip {
 		lastSet := cfArrayGetValueAtIndex(lines, p.maxLines-1)
 		if up, down, eff := truncationGrowth(lastSet, l.truncated, p.strut); up > 0 || down > 0 {
@@ -1843,12 +1826,13 @@ type Layout struct {
 	// str, box, the frame's size, and made make frame when first asked (laid), on whichever
 	// goroutine asks, with a framesetter of its own: prepared's stays on
 	// the engine goroutine.
-	str      uintptr
-	box      CGSize
-	utf16Len int
-	made     sync.Once
-	height   float64
-	strut    strutSpec
+	str        uintptr
+	box        CGSize
+	utf16Len   int
+	made       sync.Once
+	height     float64
+	slackShift float64
+	strut      strutSpec
 	// frameOrigins, frameMetrics and strutted are populated for frame by prepareFrame (either eagerly in layout or lazily inside made.Do).
 	frameOrigins []CGPoint
 	frameMetrics []lineMetrics
@@ -1926,6 +1910,7 @@ func (l *Layout) prepareFrame(fs uintptr) {
 			}
 			// The frame is taller than the box, so its lines are drawn one by one.
 			l.frameOrigins, l.frameMetrics, l.strutted = l.frameOrigins[:fit], l.frameMetrics[:fit], true
+			l.applySlackShift(l.frameOrigins)
 			return
 		}
 	}
@@ -1933,6 +1918,16 @@ func (l *Layout) prepareFrame(fs uintptr) {
 		return
 	}
 	l.frameOrigins, l.frameMetrics, l.strutted, _, _ = stackFrameLines(l.frame, arr, n, l.height+1, l.strut)
+	l.applySlackShift(l.frameOrigins)
+}
+
+func (l *Layout) applySlackShift(origins []CGPoint) {
+	if l.slackShift == 0 {
+		return
+	}
+	for i := range origins {
+		origins[i].X -= l.slackShift
+	}
 }
 
 // frameEnd is the UTF-16 offset after the first n lines of arr.
@@ -2433,7 +2428,7 @@ func (l *Layout) drawGlyphs(ctx uintptr, viewHeight float64, box CGRect) {
 	}
 	if frame := l.laid(); frame != 0 {
 		if !l.strutted {
-			cgContextTranslateCTM(ctx, box.Origin.X, viewHeight-box.Origin.Y-l.height-1)
+			cgContextTranslateCTM(ctx, box.Origin.X-l.slackShift, viewHeight-box.Origin.Y-l.height-1)
 			ctFrameDraw(frame, ctx)
 			return
 		}
