@@ -148,6 +148,15 @@ func TestSpanTooltipShowsAboveTheLineAfterADelay(t *testing.T) {
 	if shown() {
 		t.Fatal("the tooltip shows off the span")
 	}
+	h.tree.SetEnvironment(Environment{Idiom: IdiomTablet})
+	h.commit()
+	moveMouse(h, n, 10, 30)
+	h.clock.Advance(tooltipDelay)
+	h.drain()
+	h.commit()
+	if !shown() {
+		t.Fatal("a pointer resting on the span on a tablet did not show its tooltip")
+	}
 }
 
 // Adding hover handlers to a span after initial mount must mark the text's

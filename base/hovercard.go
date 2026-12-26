@@ -18,13 +18,12 @@ const (
 // only as the app or a press says.
 const HoverNever time.Duration = math.MaxInt64
 
-// HoverCard previews what its trigger points at. On desktops it opens once
-// the pointer rested on the trigger for OpenDelay or the keyboard focus
-// came to it, stays while the pointer or the focus is on the trigger or
-// the card, and closes CloseDelay after both left; Escape and a press
-// outside close it at once. On touch screens a press on the trigger opens
-// and closes it and a press outside closes it. The card takes presses and
-// looks like nothing.
+// HoverCard previews what its trigger points at. A pointer resting on
+// the trigger for OpenDelay opens it, including on touch screens. It
+// closes CloseDelay after the pointer leaves both trigger and card.
+// On desktops keyboard focus opens and holds it too. On touch screens
+// a tap on the trigger toggles it. Escape and a press outside close it
+// at once. The card takes presses and looks like nothing.
 type HoverCard struct {
 	Open         func() bool
 	DefaultOpen  bool
@@ -118,11 +117,18 @@ func (h HoverCard) Render(cx *core.Scope) core.Node {
 		}
 	}
 	anchor := new(core.Ref)
-	desktop := core.Untracked(cx, cx.Env().Desktop)
 	leaveBar(cx)
 	trigger := core.View{Ref: anchor, Children: []core.Node{h.Trigger}, NoFocus: true}
 	root := core.View{TestID: h.TestID, OnLayout: h.OnLayout, OnFocusIn: h.OnFocusIn, OnFocusOut: h.OnFocusOut, Tooltip: h.Tooltip}
-	if desktop {
+	trigger.OnMouseEnter = func(core.MouseEvent) {
+		onTrigger = true
+		after(true, ReasonHover)
+	}
+	trigger.OnMouseLeave = func(core.MouseEvent) {
+		onTrigger = false
+		leave(ReasonHover)
+	}
+	if core.Untracked(cx, cx.Env().Desktop) {
 		root.OnFocusIn = func() {
 			if h.OnFocusIn != nil {
 				h.OnFocusIn()
@@ -137,19 +143,21 @@ func (h HoverCard) Render(cx *core.Scope) core.Node {
 			focused = false
 			leave(ReasonFocus)
 		}
-		trigger.OnMouseEnter = func(core.MouseEvent) {
-			onTrigger = true
-			after(true, ReasonHover)
-		}
-		trigger.OnMouseLeave = func(core.MouseEvent) {
-			onTrigger = false
-			leave(ReasonHover)
-		}
 	} else {
-		// No pointer to rest: a press opens and closes it. A disclosure
-		// there, it says whether its card is open.
 		trigger.Expanded = st.open
-		trigger.OnPress = func(core.PressEvent) { atOnce(!core.Untracked(cx, st.open), ReasonTriggerPress) }
+		// A link inside the trigger takes the press itself. Cancel a
+		// pending hover before that press can navigate away.
+		trigger.TouchPassive = true
+		trigger.OnTouchCapture = func(e core.TouchEvent) {
+			if e.Phase == core.TouchStart && onTrigger {
+				stop()
+			}
+		}
+		trigger.OnPress = func(e core.PressEvent) {
+			if e.Pointer != core.PointerMouse && e.Pointer != core.PointerTouchpad {
+				atOnce(!core.Untracked(cx, st.open), ReasonTriggerPress)
+			}
+		}
 	}
 	card := core.Show{When: m.shown.Get, Then: func(cx *core.Scope) core.Node {
 		// The card leaves with the pointer on it: it hears no leave.
@@ -168,18 +176,16 @@ func (h HoverCard) Render(cx *core.Scope) core.Node {
 			},
 		}, parts.Of(h.PopupClass, h.PopupStyle, h.PopupStyleFunc))
 		o.Children = h.Children
-		if desktop {
-			o.OnMouseEnter = func(core.MouseEvent) {
-				onCard = true
-				// Reached in time: it stays open.
-				if core.Untracked(cx, st.open) {
-					stop()
-				}
+		o.OnMouseEnter = func(core.MouseEvent) {
+			onCard = true
+			// Reached in time: it stays open.
+			if core.Untracked(cx, st.open) {
+				stop()
 			}
-			o.OnMouseLeave = func(core.MouseEvent) {
-				onCard = false
-				leave(ReasonHover)
-			}
+		}
+		o.OnMouseLeave = func(core.MouseEvent) {
+			onCard = false
+			leave(ReasonHover)
 		}
 		return o
 	}}

@@ -33,7 +33,7 @@ ui.Button{Text: "Continue", Size: ui.SizeLarge,
 
 ## Icon buttons
 
-`ui.IconButton` is an icon alone. Give it a `Label`: screen readers read it, and desktops show it as a tooltip. Set `Shortcut` (such as `"mod+="`) to show the platform-formatted key beside the tooltip text when a hardware keyboard is connected; the app binds the keys itself.
+`ui.IconButton` is an icon alone. Give it a `Label` for screen readers. It also shows as a tooltip when a pointer rests on the button, including on a touch screen. Set `Shortcut` (such as `"mod+="`) to show the platform-formatted key beside the tooltip text when a hardware keyboard is connected; the app binds the keys itself.
 
 ```go preview=button/icon
 ui.IconButton{Icon: lucide.Trash, Label: "Delete", Variant: ui.IconButtonGhost, OnPress: remove}

@@ -5,8 +5,8 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// Tooltip shows Text by its trigger as the pointer rests on it, on
-// desktops, or while the app opens it.
+// Tooltip shows Text by its trigger as the pointer rests on it, when the
+// keyboard moves focus to it or while the app opens it.
 type Tooltip struct {
 	Open         func() bool
 	OnOpenChange func(open bool, reason base.Reason)

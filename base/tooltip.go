@@ -7,14 +7,13 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// Tooltip shows a hint beside its trigger while the pointer rests on it
-// (on desktops), at once while the focus the keyboard moved is on it or
-// inside it (Tab, an arrow, a shortcut, the app's Focus after a key), in
-// every idiom, until it leaves or Escape is pressed, or while the app
-// opens it, the only other way on touch screens. A press that focuses
-// the trigger leaves it to the pointer, as focus-visible: does. It never
-// takes the pointer. A View's Tooltip is the shorter form, with the
-// defaults.
+// Tooltip shows a hint beside its trigger while the pointer rests on it,
+// at once when the keyboard moves focus onto or inside it (Tab, an arrow,
+// a shortcut, the app's Focus after a key), or while the app opens it.
+// A hint shown by focus hides when focus leaves or Escape is pressed.
+// A press that focuses the trigger leaves it to the pointer, as
+// focus-visible: does. A View's Tooltip is the shorter form, with the
+// defaults. Neither takes the pointer.
 type Tooltip struct {
 	Open         func() bool
 	DefaultOpen  bool
@@ -83,9 +82,6 @@ func (t Tooltip) Hint(cx *core.Scope, anchor *core.Ref) (core.Node, func(core.Hi
 	}
 	var stop func() bool
 	hovered, focused := false, core.NewSignal(cx, false)
-	// The pointer resting on the trigger asks to open, on desktops, and
-	// leaving it to close; the keyboard's focus asks at once, in every
-	// idiom, and its leaving to close, unless the pointer is still on it.
 	change := func(c core.HintChange) {
 		if stop != nil {
 			stop()
@@ -94,7 +90,7 @@ func (t Tooltip) Hint(cx *core.Scope, anchor *core.Ref) (core.Node, func(core.Hi
 		switch c {
 		case core.HintHover:
 			hovered = true
-			if !t.Disabled && !focused.GetUntracked() && cx.Env().Desktop() {
+			if !t.Disabled && !focused.GetUntracked() {
 				stop = cx.AfterFunc(delay, func() { stop = nil; st.set(true, ReasonHover) })
 			}
 		case core.HintLeave:

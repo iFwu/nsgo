@@ -10,6 +10,25 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
+func TestTabletTooltipFollowsHoverButNotTouch(t *testing.T) {
+	app := nsgotest.Start(t, func(*core.Scope) core.Node {
+		return base.Tooltip{TestID: "target", Trigger: core.Text{Content: "Save"},
+			Children: []core.Node{core.Text{Content: "Save changes"}}}
+	}, nsgotest.Idiom(core.IdiomTablet))
+	app.Touch("id:target", core.Point{X: 5, Y: 5}).Lift()
+	app.Advance(time.Second)
+	if app.Exists("text:Save changes") {
+		t.Fatal("a tap showed the tooltip")
+	}
+	app.Hover("id:target")
+	app.Advance(600 * time.Millisecond)
+	app.Find("text:Save changes")
+	app.HoverOut()
+	if app.Exists("text:Save changes") {
+		t.Fatal("the tooltip stayed after the pointer left")
+	}
+}
+
 func TestTooltipDescriptionsReachTheControlsBeforeFocus(t *testing.T) {
 	var text, label, explicit *core.Signal[string]
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {

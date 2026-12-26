@@ -341,23 +341,24 @@ func TestIdiomOptionChangesOnlyTheIdiom(t *testing.T) {
 	}
 }
 
-// A desktop idiom is all a headless test needs to hover a view and find its tooltip, which phones never show.
-func TestIdiomOptionShowsHoverTooltips(t *testing.T) {
+func TestTooltipsFollowHoverAcrossIdioms(t *testing.T) {
 	root := func(cx *core.Scope) core.Node {
 		return core.View{TestID: "target", Tooltip: core.Text{Content: "the tip"}, Children: []core.Node{core.Text{Content: "hover me"}}}
 	}
 	for _, c := range []struct {
 		name string
 		opts []Option
-		want bool
-	}{{"phone", nil, false}, {"desktop", []Option{Idiom(core.IdiomDesktop)}, true}} {
+	}{{"phone", nil}, {"tablet", []Option{Idiom(core.IdiomTablet)}}, {"desktop", []Option{Idiom(core.IdiomDesktop)}}} {
 		t.Run(c.name, func(t *testing.T) {
 			app := Start(t, root, c.opts...)
+			app.Touch("id:target", core.Point{X: 5, Y: 5}).Lift()
+			app.Advance(time.Second)
+			if app.Exists("text:the tip") {
+				t.Fatal("a tap showed the tooltip")
+			}
 			app.Hover("id:target")
 			app.Advance(time.Second)
-			if got := app.Exists("text:the tip"); got != c.want {
-				t.Fatalf("tooltip shown = %v, want %v", got, c.want)
-			}
+			app.Find("text:the tip")
 		})
 	}
 }

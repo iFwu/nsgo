@@ -8,7 +8,7 @@ Every place a component in `base` or `ui` changes by device, and what decides it
 - Let the app ask for a different size or form through `ui.SetAdapt`, a field or a style, never a field per component for what `SetAdapt` decides.
 - Branch on its own only for what a device cannot do, such as hover without a pointer, or a resize handle's 3-point band, which a finger cannot take.
 - Never branch by device in `core` or `base` ([principles](../../AGENTS.md#principles)); the branches of `base` below follow what an input can do, such as hover or a held finger.
-- Use `ui.Touch` (`Env.Pointer() == core.PointerCoarse`) for a branch on touch input, `Env.Pointer() == core.PointerFine` for hover-only UI, `Env.HardwareKeyboard()` for shortcut hints, and the setting (`touchForm`, `compactForms`, `AdaptOf`) for a size, form or look. Use `Env.Idiom` or `Env.OS` only when input capability is not the reason, and never to leave the web out: a phone's browser reports a coarse pointer and is a touch device. A Mac-idiom run (`IdiomMac`, an iPhone or iPad app on Apple silicon) reports a fine pointer and a hardware keyboard, so `ui.Touch` is false there; a TV takes no touches and has no fine pointer (`PointerNone`), so `ui.Touch` is false there too and `TouchAuto` leaves its sizes alone.
+- Use `ui.Touch` (`Env.Pointer() == core.PointerCoarse`) for a branch on touch input, `Env.Pointer() == core.PointerFine` for affordances that require a fine primary pointer, `Env.HardwareKeyboard()` for shortcut hints, and the setting (`touchForm`, `compactForms`, `AdaptOf`) for a size, form or look. Use `Env.Idiom` or `Env.OS` only when input capability is not the reason, and never to leave the web out: a phone's browser reports a coarse pointer and is a touch device. A Mac-idiom run (`IdiomMac`, an iPhone or iPad app on Apple silicon) reports a fine pointer and a hardware keyboard, so `ui.Touch` is false there; a TV takes no touches and has no fine pointer (`PointerNone`), so `ui.Touch` is false there too and `TouchAuto` leaves its sizes alone.
 
 Other sizes are constants: `ui.ButtonHeight` is a default button's 28 points without touch sizes, [`Button` and `Tabs`](themes.md#variants-and-sizes) taking another size when an app asks for one, and `ui.RowHeight` 36 on every device. `Button.Style`, a field's `Style` and `OtpInput`’s `Size`, `CellWidth` and `CellHeight` take the app’s dimensions either way.
 
@@ -27,11 +27,11 @@ What `ui.SetAdapt` turns on is listed in [themes](themes.md#adapting): with `Tou
 
 ## Hover and pointer
 
-Hover-only UI requires a fine pointing device (`Env.Pointer() == core.PointerFine`), so touch screens (`PointerCoarse`) and TVs (`PointerNone`) omit it while desktops, `IdiomMac`, and tablets with a fine pointer keep it.
+`Env.Pointer()` describes the primary pointer. Use it to decide which affordances to show before input. Once a pointer hovers, follow its events even on a touch screen: an iPad with a trackpad still reports `PointerCoarse`.
 
-| Component | Fine pointer only | Decided by |
+| Component | Behavior | Decided by |
 | --- | --- | --- |
-| `base.Tooltip`, `View.Tooltip` | Opening on hover; the app can still open a controlled tooltip on touch screens | Pointer hover events |
+| `base.Tooltip`, `View.Tooltip`, `Span.Tooltip`, `base.HoverCard` | Opening on hover | Pointer hover events |
 | `ui.Rating` | The hovered star preview | `base.Rating` hover events |
 | `ui.AvatarGroup` | The fan on hover and each member's tooltip | `Env.Pointer() == core.PointerFine` |
 | `ui.Sidebar` | Collapsible section arrow revealed on hover/focus and trailing fade; otherwise always shown with room beside trailing | `Env.Pointer() == core.PointerFine` |
