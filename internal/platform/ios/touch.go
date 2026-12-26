@@ -24,11 +24,12 @@ var classTracker objc.Class
 type fingers struct {
 	geometry  driver.TouchTracker
 	down      []objc.ID
+	mouse     objc.ID // a pointer click UIKit delivers as a direct touch in compatibility mode
 	ids       []int
 	next      int
 	touching  bool
-	blockView *view     // the touch responder blocking native scroll views and pans
-	blocked   []objc.ID // the pan recognizers the responder disabled
+	blockView *view     // the responder or hold blocking native gestures
+	blocked   []objc.ID // the recognizers to restore on release
 }
 
 func registerTouches() {
@@ -45,6 +46,7 @@ func registerTouches() {
 	}
 	no := func(objc.ID, objc.SEL, objc.ID) bool { return false }
 	classTracker = register("NsgoTouchTracker", apple.Class("UIGestureRecognizer"), nil, []objc.MethodDef{
+		{Cmd: sel("shouldReceiveEvent:"), Fn: receivePrimaryTouch},
 		{Cmd: sel("touchesBegan:withEvent:"), Fn: report(driver.GestureBegan)},
 		{Cmd: sel("touchesMoved:withEvent:"), Fn: report(driver.GestureChanged)},
 		{Cmd: sel("touchesEnded:withEvent:"), Fn: report(driver.GestureEnded)},
@@ -102,6 +104,9 @@ func (s *surface) touched(phase driver.GesturePhase, touches, event objc.ID) {
 	apple.ForEach(touches, func(t objc.ID) {
 		changed = append(changed, t)
 		if phase == driver.GestureBegan && !slices.Contains(f.down, t) {
+			if pointerButtons(event) != 0 {
+				f.mouse = t
+			}
 			f.down = append(f.down, t)
 			f.ids = append(f.ids, f.next)
 			f.next++
@@ -131,6 +136,9 @@ func (s *surface) touched(phase driver.GesturePhase, touches, event objc.ID) {
 	}
 	if phase == driver.GestureEnded || phase == driver.GestureCancelled {
 		for _, t := range changed {
+			if t == f.mouse {
+				f.mouse = 0
+			}
 			if i := slices.Index(f.down, t); i >= 0 {
 				f.down = slices.Delete(f.down, i, i+1)
 				f.ids = slices.Delete(f.ids, i, i+1)
@@ -202,28 +210,32 @@ func (s *surface) captureTouches(e *driver.Event) {
 	})
 }
 
-// blockNative disables the pans of the scroll views and ancestor pan
-// recognizers around v, the touch responder, or enables them again with nil.
+// blockNative stops enclosing pans and selection holds until release.
+// A selection area can otherwise select the word next to a held image.
 func (s *surface) blockNative(v *view) {
 	f := &s.fingers
-	for _, pan := range f.blocked {
-		pan.Send(sel("setEnabled:"), true)
-		pan.Send(selRelease)
+	for _, r := range f.blocked {
+		r.Send(selSetEnabled, true)
+		r.Send(selRelease)
 	}
 	f.blocked = nil
 	f.blockView = v
 	if v == nil {
 		return
 	}
+	block := func(r objc.ID) {
+		if r != 0 {
+			r.Send(selSetEnabled, false)
+			f.blocked = append(f.blocked, r.Send(sel("retain")))
+		}
+	}
 	for n := v.native.Send(selSuperview); n != 0; n = n.Send(selSuperview) {
 		if objc.Send[bool](n, sel("isKindOfClass:"), apple.Class("UIScrollView")) {
-			pan := n.Send(sel("panGestureRecognizer"))
-			pan.Send(sel("setEnabled:"), false)
-			f.blocked = append(f.blocked, pan.Send(sel("retain")))
+			block(n.Send(sel("panGestureRecognizer")))
 		}
-		if anc := views[n]; anc != nil && anc.pan != 0 {
-			anc.pan.Send(sel("setEnabled:"), false)
-			f.blocked = append(f.blocked, anc.pan.Send(sel("retain")))
+		if anc := views[n]; anc != nil {
+			block(anc.pan)
+			block(anc.longPress)
 		}
 	}
 	for r, g := range gates {
@@ -253,6 +265,9 @@ func (s *surface) listensTouches() bool {
 // eraser end or barrel button UIKit reports as either.
 func (s *surface) touchState(t objc.ID, down bool) driver.PointerState {
 	st := driver.PointerState{Pointer: touchPointerKind(objc.Send[int](t, selType))}
+	if t == s.fingers.mouse && st.Pointer == driver.PointerTouch {
+		st.Pointer = driver.PointerMouse
+	}
 	st.Pressure = touchPressure(objc.Send[float64](t, sel("force")), objc.Send[float64](t, sel("maximumPossibleForce")), down)
 	if st.Pointer == driver.PointerPen {
 		st.TiltX, st.TiltY = driver.TiltFromAngles(objc.Send[float64](t, sel("altitudeAngle")),

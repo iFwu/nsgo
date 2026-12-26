@@ -2277,6 +2277,56 @@ func TestContextMenuLongPressSuppressesTriggerOnPress(t *testing.T) {
 	})
 }
 
+func TestContextMenuHoldAndPan(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		pointer core.PointerKind
+		before  core.Points
+		after   core.Points
+		menus   int
+		drags   int
+		presses int
+	}{
+		{"pan before hold", core.PointerTouch, 8, 60, 0, 1, 0},
+		{"pan stops at activation", core.PointerTouch, 8, 0, 0, 1, 0},
+		{"hold before pan", core.PointerTouch, 4, 60, 1, 0, 0},
+		{"stationary finger", core.PointerTouch, 0, 0, 1, 0, 0},
+		{"held mouse", core.PointerMouse, 0, 0, 0, 0, 1},
+		{"held trackpad", core.PointerTouchpad, 0, 0, 0, 0, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var menus, drags, presses int
+			app := nsgotest.Start(t, func(*core.Scope) core.Node {
+				return base.ContextMenu{
+					OnOpen: func() { menus++ },
+					Trigger: core.View{TestID: "tab", Style: core.Style{Width: core.Pt(160), Height: core.Pt(40)},
+						OnPress:       func(core.PressEvent) { presses++ },
+						PanActivation: core.PanActivation{ActiveOffsetX: 8},
+						OnPan: func(e core.PanEvent) {
+							if e.Phase == core.GestureBegan {
+								drags++
+							}
+						}},
+					Children: []core.Node{base.MenuItem{Label: "Inspect", TestID: "inspect"}},
+				}
+			}, nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomTablet}))
+			at := core.Point{X: 20, Y: 20}
+			f := app.TouchWith("id:tab", at, core.PointerState{Pointer: test.pointer})
+			if test.before != 0 {
+				f.Move(core.Point{X: at.X + test.before, Y: at.Y})
+			}
+			f.Hold(410 * time.Millisecond)
+			if test.after != 0 {
+				f.Move(core.Point{X: at.X + test.after, Y: at.Y})
+			}
+			f.Lift()
+			if menus != test.menus || drags != test.drags || presses != test.presses {
+				t.Errorf("menus, drags, presses = %d, %d, %d, want %d, %d, %d", menus, drags, presses, test.menus, test.drags, test.presses)
+			}
+		})
+	}
+}
+
 func TestContextMenuLongPressOpensOnLateRelease(t *testing.T) {
 	phoneEnv := nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone})
 	start := func(t *testing.T, onOpen *[]base.Reason) *nsgotest.App {
@@ -2309,6 +2359,30 @@ func TestContextMenuLongPressOpensOnLateRelease(t *testing.T) {
 		})
 	}
 	pt := core.Point{X: 40, Y: 40}
+
+	t.Run("only the innermost menu opens", func(t *testing.T) {
+		var opened []string
+		app := nsgotest.Start(t, func(*core.Scope) core.Node {
+			wrap := func(name string, trigger core.Node) core.Node {
+				return base.ContextMenu{
+					Style: core.Style{Height: core.Pt(80)}, Trigger: trigger,
+					OnOpenChange: func(open bool, _ base.Reason) {
+						if open {
+							opened = append(opened, name)
+						}
+					},
+					Children: []core.Node{base.MenuItem{Label: name}},
+				}
+			}
+			return wrap("outer", wrap("inner", core.Text{Content: "Hold"}))
+		}, phoneEnv)
+		touch(app, core.GestureBegan, pt, 100*time.Millisecond)
+		touch(app, core.GestureEnded, pt, 520*time.Millisecond)
+		app.Advance(time.Second)
+		if !slices.Equal(opened, []string{"inner"}) {
+			t.Fatalf("opened %v, want the inner menu only", opened)
+		}
+	})
 
 	t.Run("release past hold deadline opens before timer runs", func(t *testing.T) {
 		var opened []base.Reason

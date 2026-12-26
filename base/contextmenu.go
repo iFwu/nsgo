@@ -77,7 +77,7 @@ func (h *touchHold) handle(cx *core.Scope, e core.TouchEvent, open func(core.Poi
 	switch e.Phase {
 	case core.TouchStart:
 		h.cancel()
-		if len(e.Touches) != 1 {
+		if len(e.Touches) != 1 || e.Touches[0].Pointer == core.PointerMouse || e.Touches[0].Pointer == core.PointerTouchpad {
 			return
 		}
 		h.at = at
@@ -200,9 +200,6 @@ func (m ContextMenu) Render(cx *core.Scope) core.Node {
 			return
 		}
 		closeOtherContextMenu(env, token)
-		if r == ReasonLongPress {
-			triggerRef.CancelPress()
-		}
 		wasOpen := core.Untracked(cx, st.open)
 		fromTrigger = true
 		anchorBounds.Set(at)
@@ -212,17 +209,31 @@ func (m ContextMenu) Render(cx *core.Scope) core.Node {
 		st.set(true, r)
 	}
 	var hold touchHold
+	var claim func() bool
 	return core.Group{
 		core.View{Ref: triggerRef, Class: m.Class, Style: m.Style, StyleFunc: m.StyleFunc, TestID: m.TestID, OnLayout: m.OnLayout, OnFocusIn: m.OnFocusIn, OnFocusOut: m.OnFocusOut, Tooltip: m.Tooltip,
 			OnContextMenu: func(e core.ContextMenuEvent) { open(core.Bounds{Origin: e.PagePosition}, ReasonContextMenu) },
-			// Observed, never claimed: shorter taps and scroll views go on,
-			// while a hold that opens the menu cancels the trigger's press.
+			// Leave taps and scrolls alone until the hold wins.
 			TouchPassive: true,
 			OnTouch: func(e core.TouchEvent) {
-				if m.NoLongPress || core.Untracked(cx, env.Desktop) {
+				if m.Disabled || m.NoLongPress || core.Untracked(cx, env.Desktop) {
 					return
 				}
-				hold.handle(cx, e, func(at core.Point) { open(core.Bounds{Origin: at}, ReasonLongPress) })
+				if e.Phase == core.TouchStart {
+					claim = triggerRef.WatchLongPress(e)
+					if claim == nil {
+						hold.cancel()
+						return
+					}
+				}
+				hold.handle(cx, e, func(at core.Point) {
+					if claim() {
+						open(core.Bounds{Origin: at}, ReasonLongPress)
+					}
+				})
+				if hold.stop == nil {
+					claim = nil
+				}
 			},
 			Children: []core.Node{core.Func(func(cx *core.Scope) core.Node {
 				// The inputs in the trigger open this menu in place of the platform's.

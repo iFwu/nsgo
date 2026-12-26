@@ -570,7 +570,7 @@ func loadUIKit() {
 		{Cmd: sel("canPerformAction:withSender:"), Fn: controllerCanPerform},
 	}...))
 	// The watcher sees every touch going down in the surface, before its
-	// views do, and lets it through.
+	// views do, and takes only context clicks.
 	classWatcher = register("NsgoTouchWatcher", apple.Class("UIGestureRecognizer"), nil, []objc.MethodDef{
 		{Cmd: sel("touchesBegan:withEvent:"), Fn: watcherBegan},
 	})
@@ -1124,7 +1124,6 @@ func (s *surface) reconnect(scene objc.ID) {
 // outside views and the tracker of raw touches.
 func (s *surface) watch() {
 	watcher := objc.ID(classWatcher).Send(selAlloc).Send(sel("initWithTarget:action:"), objc.ID(0), objc.SEL(0))
-	watcher.Send(sel("setCancelsTouchesInView:"), false)
 	watcher.Send(sel("setDelaysTouchesEnded:"), false)
 	s.native.Send(sel("addGestureRecognizer:"), watcher)
 	watcher.Send(selRelease)
@@ -1832,6 +1831,11 @@ func watcherBegan(self objc.ID, cmd objc.SEL, touches, event objc.ID) {
 		apple.ForEach(touches, s.pressOutside)
 		apple.ForEach(touches, s.clearTouched)
 		apple.ForEach(touches, s.resignTouched)
+		if isContextClick(event) && s.contextMenu(touches.Send(selAnyObject), event) {
+			s.keyMatcher.Reset()
+			self.Send(selSetState, stateEnded)
+			return
+		}
 	}
 	// Failing at once keeps the watcher out of every other gesture.
 	const failed = 5
@@ -3085,13 +3089,12 @@ func touchesBegan(self objc.ID, cmd objc.SEL, touches, event objc.ID) {
 	if v != nil && v.surface != nil {
 		v.surface.keyMatcher.Reset()
 	}
-	// A secondary click of a pointer opens a context menu.
-	const secondary = 1 << 1
-	if v != nil && v.events.Has(driver.EventContextMenu) && objc.Send[uint](event, sel("buttonMask"))&secondary != 0 {
-		if sl := v.surface.selecting; sl != nil {
-			sl.hideMenu()
+	// Even a context click with no menu is never a primary press.
+	if isContextClick(event) {
+		// UIKit presents sheets outside the surface watcher's subtree.
+		if v != nil && !objc.Send[bool](self, selIsDescendant, v.surface.native) {
+			v.surface.contextMenu(touches.Send(selAnyObject), event)
 		}
-		v.report(v.pointer(driver.EventContextMenu, touches.Send(selAnyObject), event))
 		return
 	}
 	if v == nil || !v.pressable() {
@@ -3145,6 +3148,7 @@ func touchesCancelled(self objc.ID, cmd objc.SEL, touches, event objc.ID) {
 	}
 	if v.pressing.Swap(false) {
 		v.pressed(driver.EventPressUp)
+		v.pressAt = nil
 	}
 }
 

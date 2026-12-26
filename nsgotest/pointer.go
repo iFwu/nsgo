@@ -331,13 +331,7 @@ func (g *Finger) Cancel() {
 		g.a.settle(v)
 	}
 	f.mode, f.view = dragFree, nil
-	if f.pressed && !f.cancelled {
-		f.cancelled = true
-		ev := g.a.pressEvent(f.press, f.start)
-		ev.Kind = driver.EventPressUp
-		ev.Pointer = f.pointer
-		g.a.send(f.press, ev)
-	}
+	g.a.cancelFingerPress(f)
 	g.a.done()
 }
 
@@ -405,6 +399,16 @@ func (a *App) pressIn(f *finger) {
 	}
 }
 
+func (a *App) cancelFingerPress(f *finger) {
+	if f.pressed && !f.cancelled {
+		f.cancelled = true
+		ev := a.pressEvent(f.press, f.start)
+		ev.Kind = driver.EventPressUp
+		ev.Pointer = f.pointer
+		a.send(f.press, ev)
+	}
+}
+
 func (a *App) fingerMoved(f *finger, at driver.Point) {
 	f.last, f.at = f.at, at
 	f.moved = true
@@ -413,12 +417,8 @@ func (a *App) fingerMoved(f *finger, at driver.Point) {
 		a.touchFinger(f, driver.GestureChanged, 0)
 	}
 	distance := driver.Points(math.Hypot(float64(t.X), float64(t.Y)))
-	if f.pressed && !f.cancelled && distance > pressSlop {
-		f.cancelled = true
-		ev := a.pressEvent(f.press, f.start)
-		ev.Kind = driver.EventPressUp
-		ev.Pointer = f.pointer
-		a.send(f.press, ev)
+	if distance > pressSlop {
+		a.cancelFingerPress(f)
 	}
 	// The touch responder heard the move above: a claim blocks native
 	// drags before one starts and cancels an active enclosing pan.
@@ -536,6 +536,10 @@ func (a *App) defaultPanPointer() driver.PointerKind {
 }
 
 func (a *App) pan(f *finger, phase driver.GesturePhase, t driver.Point) {
+	if phase == driver.GestureBegan {
+		// A pan can activate before the finger has left the press slop.
+		a.cancelFingerPress(f)
+	}
 	ev := driver.Event{
 		Kind:           driver.EventPan,
 		ID:             f.view.ID,

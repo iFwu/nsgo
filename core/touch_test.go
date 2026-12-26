@@ -549,6 +549,69 @@ func TestUnnamedDevicesSamplesTakeTheDefaultPressure(t *testing.T) {
 	}
 }
 
+func TestWatchLongPressFollowsTheTouchPath(t *testing.T) {
+	var outer, inner Ref
+	var first, second func() bool
+	watch := func(ref *Ref, claim *func() bool) func(TouchEvent) {
+		return func(e TouchEvent) {
+			if e.Phase == TouchStart {
+				*claim = ref.WatchLongPress(e)
+			}
+		}
+	}
+	h := newHost(t, Size{Width: 200, Height: 200}, func(*Scope) Node {
+		return View{Ref: &outer, OnTouch: watch(&outer, &second), TouchPassive: true,
+			Children: []Node{View{Ref: &inner, OnTouch: watch(&inner, &first), TouchPassive: true,
+				Style: Style{Height: Pt(60)}}}}
+	})
+	h.commit()
+	at := Point{X: 20, Y: 20}
+	h.tree.Dispatch(finger(GestureBegan, at, 0))
+	if first == nil || second != nil {
+		t.Fatal("only the innermost listener should arm a timer")
+	}
+	old := first
+	h.tree.Dispatch(finger(GestureCancelled, at, 100))
+	h.tree.Dispatch(finger(GestureBegan, at, 200))
+	if old() || first == nil || !first() {
+		t.Fatal("a timer for a cancelled touch claimed a later touch with the same ID")
+	}
+}
+
+func TestWatchLongPressReleasesNativeDrags(t *testing.T) {
+	var ref Ref
+	var claim func() bool
+	var presses int
+	h := newHost(t, Size{Width: 200, Height: 200}, func(*Scope) Node {
+		return View{Ref: &ref, TestID: "area", OnTouch: func(e TouchEvent) {
+			if e.Phase == TouchStart {
+				claim = ref.WatchLongPress(e)
+			}
+		}, TouchPassive: true,
+			Children: []Node{View{TestID: "button", Style: Style{Height: Pt(60)},
+				OnPress: func(PressEvent) { presses++ }}}}
+	})
+	h.commit()
+	at := Point{X: 20, Y: 20}
+	for _, end := range []GesturePhase{GestureEnded, GestureCancelled} {
+		h.tree.Dispatch(finger(GestureBegan, at, 0))
+		if claim == nil || !claim() || claim() {
+			t.Fatal("only the first claim on the finger in the area should succeed")
+		}
+		if got := blockNativeIDs(h.commit()); !slices.Equal(got, []NodeID{h.find("area").id}) {
+			t.Fatalf("native drag block = %v, want the area", got)
+		}
+		// A scroll view can deliver the child's press after the hold.
+		button := h.find("button").id
+		h.tree.Dispatch(driver.Event{Kind: driver.EventPressDown, ID: button})
+		h.tree.Dispatch(finger(end, at, 500))
+		h.tree.Dispatch(driver.Event{Kind: driver.EventPress, ID: button})
+		if got := blockNativeIDs(h.commit()); !slices.Equal(got, []NodeID{0}) || presses != 0 {
+			t.Fatalf("after %v: native drag block = %v, presses = %d, want [0] and 0", end, got, presses)
+		}
+	}
+}
+
 func TestCancelPressResetsActiveAndDropsRelease(t *testing.T) {
 	var wrapperRef Ref
 	var log []string

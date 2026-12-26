@@ -347,6 +347,9 @@ func registerSelection() {
 		{Cmd: selSelectAction, Fn: selectLongPress},
 		{Cmd: selHandleAction, Fn: selectHandle},
 		{Cmd: selTapAction, Fn: selectTap},
+		{Cmd: sel("gestureRecognizer:shouldReceiveEvent:"), Fn: func(_ objc.ID, _ objc.SEL, _, event objc.ID) bool {
+			return !isContextClick(event)
+		}},
 		{Cmd: sel("gestureRecognizer:shouldReceiveTouch:"), Fn: selectReceives},
 		{Cmd: sel("gestureRecognizerShouldBegin:"), Fn: selectShouldBegin},
 		// The tap leaves the presses of the views in the area alone.
