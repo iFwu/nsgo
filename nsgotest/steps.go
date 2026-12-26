@@ -360,15 +360,16 @@ func walk(v *View, fn func(*View)) {
 // handlers can still hit-test, so search only within the hit's ancestor
 // chain. A touch-only descendant does not take the press from a button.
 func (a *App) pressableAt(p driver.Point) *View {
+	pointer := a.defaultPanPointer()
 	if a.target != nil {
 		// Native input goes through the platform's own hit testing.
-		if v := a.viewAt(p, primaryPressTarget); v != nil {
+		if v := a.viewAtWith(p, pointer, primaryPressTarget); v != nil {
 			return v
 		}
-		return a.viewAt(p, pointerPressable)
+		return a.viewAtWith(p, pointer, pointerPressable)
 	}
 	var touch *View
-	for v := a.viewAt(p, func(*View) bool { return true }); v != nil; v = v.Parent {
+	for v := a.viewAtWith(p, pointer, func(*View) bool { return true }); v != nil; v = v.Parent {
 		if v.Props.PointerEvents == driver.PointerEventsBoxNone {
 			continue
 		}
@@ -383,12 +384,16 @@ func (a *App) pressableAt(p driver.Point) *View {
 }
 
 // viewAt returns the topmost visible view at the surface point p that ok
-// accepts, as a pointer there finds it.
+// accepts, as a mouse there finds it.
 func (a *App) viewAt(p driver.Point, ok func(*View) bool) *View {
-	return a.pickAt(p, false, ok)
+	return a.viewAtWith(p, driver.PointerMouse, ok)
 }
 
-func (a *App) pickAt(p driver.Point, hover bool, ok func(*View) bool) *View {
+func (a *App) viewAtWith(p driver.Point, pointer driver.PointerKind, ok func(*View) bool) *View {
+	return a.pickAt(p, pointer, false, ok)
+}
+
+func (a *App) pickAt(p driver.Point, pointer driver.PointerKind, hover bool, ok func(*View) bool) *View {
 	var visit func(*View, driver.Point) *View
 	visit = func(v *View, at driver.Point) *View {
 		s := v.Animated.Apply(v.Style)
@@ -404,6 +409,7 @@ func (a *App) pickAt(p driver.Point, hover bool, ok func(*View) bool) *View {
 		if track {
 			props.PointerEvents = driver.PointerEventsBoxOnly
 		}
+		props.HitSlop = props.HitSlopFor(pointer)
 		var clip *driver.ClipPath
 		if s.Effects != nil {
 			clip = s.Effects.ClipPath
@@ -554,7 +560,7 @@ func (a *App) LongPressAt(selector string, at driver.Point) {
 	a.step("longPressAt(%s, %v, %v)", selector, at.X, at.Y)
 	m := a.pick(selector, "view", func(m *View) (*View, bool) { return m, true })
 	page := m.pagePoint(at)
-	v := a.viewAt(page, func(v *View) bool {
+	v := a.viewAtWith(page, a.defaultPanPointer(), func(v *View) bool {
 		return v.Events.Has(driver.EventLongPress) || pressable(v) || v.Events.Has(driver.EventTouch) ||
 			v.Props.SelectionArea || v.Kind == KindText && v.Props.Selectable == driver.SelectableOn ||
 			v.Kind == KindInput && a.target != nil

@@ -143,6 +143,71 @@ func TestSidebarShell(t *testing.T) {
 	}
 }
 
+func TestSidebarShellPointerBesideResizeHandle(t *testing.T) {
+	headless(t)
+	var pressed, touched string
+	pane := func(id string) core.View {
+		return core.View{TestID: id, Style: FillRest,
+			OnMouseEnter: func(core.MouseEvent) {},
+			OnPress:      func(core.PressEvent) { pressed = id },
+			OnTouch: func(e core.TouchEvent) {
+				if e.Phase == core.TouchStart {
+					touched = id
+				}
+			}}
+	}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return SidebarShell{TestID: "shell", Variant: SidebarShellPlain, DefaultWidth: 264, ResizeLabel: "Resize",
+			Sidebar: []core.Node{pane("row")}, Content: []core.Node{pane("body")}}
+	}, nsgotest.Size(1194, 834), nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomTablet}))
+
+	band := app.Find("label:Resize")
+	for _, tc := range []struct {
+		offset core.Points
+		pane   string
+	}{{-8.5, "row"}, {band.Frame.Size.Width + 5, "body"}} {
+		at := core.Point{X: band.Bounds().Origin.X + tc.offset, Y: 300}
+		app.HoverAt("shell", at)
+		if !app.Find(tc.pane).Hovered || band.Hovered {
+			t.Errorf("hover at %v missed %s or reached the handle", at, tc.pane)
+		}
+		app.TouchWith("shell", at, core.PointerState{Pointer: core.PointerMouse}).Lift()
+		if pressed != tc.pane || touched != tc.pane {
+			t.Errorf("mouse at %v pressed %q, touch start on %q, want %s", at, pressed, touched, tc.pane)
+		}
+	}
+
+	app.Hover("label:Resize")
+	app.Advance(time.Second)
+	at := core.Point{X: band.Bounds().Origin.X - 0.5, Y: band.Bounds().Size.Height / 2}
+	app.HoverAt("shell", at)
+	if band.Hovered || !app.Find("row").Hovered {
+		t.Errorf("the handle's thumb kept the pointer outside the band at %v", at)
+	}
+
+	drag := func(kind core.PointerKind, offset, want core.Points) {
+		t.Helper()
+		x := band.Bounds().Origin.X
+		at := core.Point{X: x + offset, Y: 300}
+		f := app.TouchWith("shell", at, core.PointerState{Pointer: kind})
+		at.X += 12
+		f.Move(at)
+		f.Lift()
+		if got := band.Bounds().Origin.X - x; got != want {
+			t.Errorf("drag with %v at offset %v moved the divider by %v, want %v", kind, offset, got, want)
+		}
+	}
+	for _, offset := range []core.Points{-9.5, band.Frame.Size.Width + 9.5} {
+		drag(core.PointerMouse, offset, 0)
+		drag(core.PointerTouchpad, offset, 0)
+		drag(core.PointerPen, offset, 0)
+		drag(core.PointerTouch, offset, 12)
+	}
+	drag(core.PointerMouse, 1, 12)
+	app.SetEnvironment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomTablet, Pointer: core.PointerFine})
+	drag(core.PointerTouch, -6, 12)
+}
+
 // TestSidebarShellSafeArea keeps the shell's sidebar, footer, headers and content clear of the window's side safe area, open and closed, on both sides or one, while the panes run to the window's edges, and leaves none of it to their content: a NavHeader in the content pads by its own 12 points alone, and content padded by EnvSafeArea is not padded twice.
 func TestSidebarShellSafeArea(t *testing.T) {
 	for _, safe := range []core.Edges{{Left: 62, Right: 62}, {Right: 84}, {Left: 84}} {

@@ -6,6 +6,37 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/driver"
 )
 
+func TestHitSlopByInput(t *testing.T) {
+	slop := driver.Edges{Left: 10, Right: 10}
+	none := driver.Edges{}
+	handle := driver.ViewProps{HitSlop: slop, TouchOnlyHitSlop: true}
+	button := driver.ViewProps{HitSlop: slop}
+	for _, tc := range []struct {
+		name       string
+		event      int
+		buttons    uint
+		touch      int
+		wantHandle driver.Edges
+	}{
+		{"finger", uiEventTouches, 0, touchTypeDirect, slop},
+		{"hover", uiEventHover, 0, 0, none},
+		{"scroll", uiEventScroll, 0, 0, none},
+		{"transform", uiEventTransform, 0, 0, none},
+		{"click", uiEventTouches, 0, 3, none},
+		{"click reported as direct", uiEventTouches, 1, touchTypeDirect, none},
+		{"secondary click", uiEventTouches, 2, touchTypeDirect, none},
+		{"Pencil", uiEventTouches, 0, 2, none},
+	} {
+		kind := hitPointerKind(tc.event, tc.buttons, tc.touch)
+		if got := handle.HitSlopFor(kind); got != tc.wantHandle {
+			t.Errorf("%s on handle: slop %v, want %v", tc.name, got, tc.wantHandle)
+		}
+		if got := button.HitSlopFor(kind); got != slop {
+			t.Errorf("%s on button: slop %v, want %v", tc.name, got, slop)
+		}
+	}
+}
+
 func TestHitTestNeedsRule(t *testing.T) {
 	none := driver.Edges{}
 	cases := []struct {
