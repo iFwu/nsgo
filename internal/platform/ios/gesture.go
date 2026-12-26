@@ -577,19 +577,3 @@ func wheeled(self objc.ID, _ objc.SEL, r objc.ID) {
 	}
 	v.report(ev)
 }
-
-// touchPointerKind maps UIKit's UITouchType to driver.PointerKind.
-func touchPointerKind(kind int) driver.PointerKind {
-	switch kind {
-	case 0: // UITouchTypeDirect
-		return driver.PointerTouch
-	case 1: // UITouchTypeIndirect
-		return driver.PointerTouchpad
-	case 2: // UITouchTypePencil
-		return driver.PointerPen
-	case 3: // UITouchTypeIndirectPointer
-		return driver.PointerMouse
-	default:
-		return driver.PointerTouch
-	}
-}

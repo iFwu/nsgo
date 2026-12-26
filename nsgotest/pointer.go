@@ -142,7 +142,7 @@ func (a *App) dragAfter(v *View, start driver.Point, path []driver.Point, hold t
 	}
 	a.inputBy(driver.ModalityPointer)
 	f := &finger{start: start, at: start, last: start, reporting: a.listensToTouches(), pointer: a.defaultPanPointer(), downAt: a.Clock.Now()}
-	for p := a.viewAt(start, func(*View) bool { return true }); p != nil; p = p.Parent {
+	for p := a.viewAtWith(start, f.pointer, func(*View) bool { return true }); p != nil; p = p.Parent {
 		f.chain = append(f.chain, p)
 	}
 	// A finger going down ends what a responder held before.
@@ -217,7 +217,7 @@ func (a *App) TouchWith(selector string, at driver.Point, device core.PointerSta
 	if device.Pointer != driver.PointerUnknown {
 		f.pointer = device.Pointer
 	}
-	for p := a.viewAt(start, func(*View) bool { return true }); p != nil; p = p.Parent {
+	for p := a.viewAtWith(start, f.pointer, func(*View) bool { return true }); p != nil; p = p.Parent {
 		f.chain = append(f.chain, p)
 	}
 	if len(a.fingers) == 0 {
@@ -231,7 +231,11 @@ func (a *App) TouchWith(selector string, at driver.Point, device core.PointerSta
 	}
 	// It names the view it went down on, as a platform that knows.
 	if f.reporting {
-		a.touchFinger(f, driver.GestureBegan, v.ID)
+		var target driver.NodeID
+		if len(f.chain) != 0 {
+			target = f.chain[0].ID
+		}
+		a.touchFinger(f, driver.GestureBegan, target)
 	}
 	a.pressOutside(v, start)
 	a.pressIn(f)

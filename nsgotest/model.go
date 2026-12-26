@@ -574,7 +574,10 @@ func (a *App) dispatchOn(tree *core.Tree, ev driver.Event) {
 	}
 	if ev.Kind == driver.EventTouch && ev.TouchGeometry == nil && tree == a.tree {
 		a.touchGeometry.Capture(&ev, func(p driver.Point) driver.NodeID {
-			if v := a.viewAt(p, func(*View) bool { return true }); v != nil {
+			if ev.ID != 0 {
+				return ev.ID
+			}
+			if v := a.viewAtWith(p, a.defaultPanPointer(), func(*View) bool { return true }); v != nil {
 				return v.ID
 			}
 			return 0

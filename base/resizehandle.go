@@ -175,6 +175,7 @@ func handleBandNode(cx *core.Scope, h handleBandSpec) core.Node {
 	v := core.View{
 		Ref:   h.ref,
 		Style: band, Disabled: h.disabled, HitSlop: slop,
+		IOS:   core.IOSViewProps{TouchOnlyHitSlop: h.touch},
 		OnPan: pan, PanActivation: activation,
 		OnMouseEnter: func(core.MouseEvent) {
 			if !core.Untracked(cx, off) && h.state.GetUntracked() == HandleIdle {

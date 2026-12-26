@@ -55,7 +55,7 @@ Shortcut hints in `ui` follow `Env.HardwareKeyboard()` (tracked reactively, so a
 
 | Component | Desktop | Touch screen |
 | --- | --- | --- |
-| `base.ResizeHandle`, `base.ResizablePanelGroup` | 3-point band | 10 more points either side, since 3 points cannot take a finger |
+| `base.ResizeHandle`, `base.ResizablePanelGroup` | 3-point band | 10 more points either side for fingers. On iOS a pointer or Pencil takes just the band (`IOSViewProps.TouchOnlyHitSlop`) |
 | `ui.ResizeHandle`, `ui.ResizablePanelGroup` (`ui.HandleThumb`) | A hairline; the resize cursor shows where to drag | A pill while pressed, since a finger has no resize cursor; decided by `ui.Touch` |
 | `base.Popover` | A press outside closes and goes on | A transparent backdrop takes the press |
 | `base/dock` tab drag | Starts after moving | Starts after a long press |

@@ -3035,8 +3035,8 @@ func (v *view) pressed(kind driver.EventKind) {
 
 // within reports whether p, in v's coordinates, is on v of bounds b or
 // in its hit slop, where a press ends as a press.
-func (v *view) within(p apple.CGPoint, b apple.CGRect) bool {
-	s := v.viewProps().HitSlop
+func (v *view) within(p apple.CGPoint, b apple.CGRect, pointer driver.PointerKind) bool {
+	s := v.viewProps().HitSlopFor(pointer)
 	return p.X >= -float64(s.Left) && p.Y >= -float64(s.Top) && p.X < b.Size.Width+float64(s.Right) &&
 		p.Y < b.Size.Height+float64(s.Bottom)
 }
@@ -3104,7 +3104,11 @@ func touchesBegan(self objc.ID, cmd objc.SEL, touches, event objc.ID) {
 	touch := touches.Send(selAnyObject)
 	v.pressFrom = objc.Send[apple.CGPoint](touch, selLocationInView, objc.ID(0))
 	ev := v.pointer(driver.EventPressDown, touch, event)
-	ev.Pointer = touchPointerKind(objc.Send[int](touch, selType))
+	var buttons uint
+	if v.viewProps().TouchOnlyHitSlop {
+		buttons = objc.Send[uint](event, sel("buttonMask"))
+	}
+	ev.Pointer = hitPointerKind(uiEventTouches, buttons, objc.Send[int](touch, selType))
 	ev.Count = uint32(max(objc.Send[int](touch, sel("tapCount")), 1))
 	// A long press on a text's span is the span's.
 	ev.Index = v.indexAt(objc.Send[apple.CGPoint](touch, selLocationInView, self))
@@ -3161,7 +3165,7 @@ func touchesEnded(self objc.ID, cmd objc.SEL, touches, event objc.ID) {
 	b := objc.Send[apple.CGRect](self, selBounds)
 	pressed := v.pressing.Swap(false)
 	v.pressed(driver.EventPressUp)
-	if pressed && !v.longFired.Load() && v.within(p, b) && v.pressAt != nil {
+	if pressed && !v.longFired.Load() && v.pressAt != nil && v.within(p, b, v.pressAt.Pointer) {
 		e := *v.pressAt
 		e.Kind, e.Index = driver.EventPress, v.indexAt(p)
 		v.report(e)

@@ -743,6 +743,14 @@ const (
 	PointerEventsOn
 )
 
+// HitSlopFor keeps the full target when the platform doesn't report a device.
+func (p *ViewProps) HitSlopFor(pointer PointerKind) Edges {
+	if p.TouchOnlyHitSlop && pointer != PointerTouch && pointer != PointerUnknown {
+		return Edges{}
+	}
+	return p.HitSlop
+}
+
 // Reach reports what a point p, in the coordinates of a view's parent's
 // content, may reach of a view at frame with props: the view itself, by
 // its bounds and HitSlop, and its children, by its bounds and area, the

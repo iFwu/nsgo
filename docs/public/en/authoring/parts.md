@@ -69,6 +69,8 @@ chips.Toggle{
 
 ## Accessibility
 
+For a thin target, `core.View.HitSlop` extends the hit area without changing layout. On iOS, set `IOS: core.IOSViewProps{TouchOnlyHitSlop: true}` to reserve the extra room for fingers. A mouse, trackpad or Apple Pencil can then reach adjacent controls right up to the view's edge.
+
 The control's root says what it is: a `Role`, a `Label`, a `Hint`, and `Checked`, `Selected`, `Disabled`, `Invalid` or `Expanded`. Its parts stay silent. A control the arrows move through is one Tab stop. See [Accessibility](../accessibility.md).
 
 ## What to pass through

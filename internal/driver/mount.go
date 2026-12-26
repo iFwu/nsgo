@@ -1573,11 +1573,12 @@ type ViewProps struct {
 	// Appearance is the one its subtree forces (Scope.SetSubtreeAppearance),
 	// for the platform's views in it; AppearanceSystem follows the window.
 	Appearance Appearance
-	// PointerEvents, HitSlop and DelayLongPress are the view's; a zero
-	// DelayLongPress is the platform's 500 ms.
-	PointerEvents  PointerEvents
-	HitSlop        Edges
-	DelayLongPress time.Duration
+	// PointerEvents, HitSlop and DelayLongPress are the view's. A zero
+	// DelayLongPress is the platform's 500 ms. TouchOnlyHitSlop is iOS's.
+	PointerEvents    PointerEvents
+	TouchOnlyHitSlop bool
+	HitSlop          Edges
+	DelayLongPress   time.Duration
 	// Ripple is Android's press ripple, nil for none. It is shared and
 	// never changed, as Actions is.
 	Ripple *Ripple

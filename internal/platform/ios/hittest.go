@@ -83,14 +83,15 @@ func hitTest(self objc.ID, cmd objc.SEL, p apple.CGPoint, event objc.ID) objc.ID
 	if v == nil || v.native != self {
 		return apple.SendSuperPointEvent(self, cmd, p, event)
 	}
-	pe := v.viewProps().PointerEvents
+	props := v.viewProps()
+	pe := props.PointerEvents
 	if pe == driver.PointerEventsNone {
 		return 0
 	}
 	b := objc.Send[apple.CGRect](self, selBounds)
 	frame := driver.Bounds{Size: driver.Size{Width: driver.Points(b.Size.Width), Height: driver.Points(b.Size.Height)}}
 	at := driver.Point{X: driver.Points(p.X - b.Origin.X), Y: driver.Points(p.Y - b.Origin.Y)}
-	own, children := driver.ReachView(frame.Size, v.viewProps(), v.overflow, v.transformedKids, v.shownClipPath(), at)
+	own, children := driver.ReachView(frame.Size, props, v.overflow, v.transformedKids, v.shownClipPath(), at)
 	visible := func() bool {
 		return !objc.Send[bool](self, sel("isHidden")) &&
 			objc.Send[bool](self, sel("isUserInteractionEnabled")) &&
@@ -126,6 +127,9 @@ func hitTest(self objc.ID, cmd objc.SEL, p apple.CGPoint, event objc.ID) objc.ID
 					return hit
 				}
 			}
+		}
+		if own && props.TouchOnlyHitSlop {
+			own = props.HitSlopFor(hitPointer(event)) != (driver.Edges{})
 		}
 		if own {
 			if v.glassInteractive && v.backdrop != 0 {
@@ -163,6 +167,25 @@ func hitTest(self objc.ID, cmd objc.SEL, p apple.CGPoint, event objc.ID) objc.ID
 		}
 	}
 	return hit
+}
+
+func hitPointer(event objc.ID) driver.PointerKind {
+	if event == 0 {
+		return driver.PointerUnknown
+	}
+	kind := objc.Send[int](event, selType)
+	var buttons uint
+	device := touchTypeDirect
+	if kind == uiEventTouches {
+		buttons = objc.Send[uint](event, sel("buttonMask"))
+		// Other fingers can already be down when the pointer clicks.
+		apple.ForEach(event.Send(sel("allTouches")), func(t objc.ID) {
+			if objc.Send[int](t, sel("phase")) == touchBegan {
+				device = objc.Send[int](t, selType)
+			}
+		})
+	}
+	return hitPointerKind(kind, buttons, device)
 }
 
 // isBackdropHit reports whether hit is v's backdrop view or a subview inside it.

@@ -118,11 +118,12 @@ type ViewProps struct {
 	// Appearance is the one its subtree forces (core.Scope.SetSubtreeAppearance),
 	// for the platform's views in it; AppearanceSystem follows the window.
 	Appearance core.Appearance
-	// PointerEvents, HitSlop and DelayLongPress are the view's; a zero
-	// DelayLongPress is the platform's 500 ms.
-	PointerEvents  core.PointerEvents
-	HitSlop        core.Edges
-	DelayLongPress time.Duration
+	// PointerEvents, HitSlop and DelayLongPress are the view's. A zero
+	// DelayLongPress is the platform's 500 ms. TouchOnlyHitSlop is iOS's.
+	PointerEvents    core.PointerEvents
+	TouchOnlyHitSlop bool
+	HitSlop          core.Edges
+	DelayLongPress   time.Duration
 	// Ripple is Android's press ripple, nil for none. The model owns a copy.
 	Ripple *core.Ripple
 	// DragFiles are the paths a drag on the view carries out of the app (core.DesktopViewProps.DragFiles), nil for none. The model owns a copy; read it with DragFileList. DragFilesMove lets the destination move them.
@@ -244,6 +245,7 @@ func viewProps(p driver.ViewProps) ViewProps {
 		Appearance:       p.Appearance,
 		PointerEvents:    p.PointerEvents,
 		HitSlop:          p.HitSlop,
+		TouchOnlyHitSlop: p.TouchOnlyHitSlop,
 		DelayLongPress:   p.DelayLongPress,
 		Ripple:           ripple,
 		DragFiles:        dragFiles,
@@ -307,6 +309,7 @@ func (p ViewProps) driverProps() driver.ViewProps {
 		Appearance:       p.Appearance,
 		PointerEvents:    p.PointerEvents,
 		HitSlop:          p.HitSlop,
+		TouchOnlyHitSlop: p.TouchOnlyHitSlop,
 		DelayLongPress:   p.DelayLongPress,
 		Ripple:           p.Ripple,
 		DragFiles:        p.DragFiles,
