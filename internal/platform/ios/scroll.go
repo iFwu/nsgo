@@ -13,8 +13,7 @@ import (
 // Nested scroll views: a drag scrolls the innermost scroll view that can
 // move its content the way the finger goes. One at its edge that way lets
 // its pan fail, so the scroll views around it take the drag, and those
-// wait for the pans of the scroll views inside them to fail, so two never
-// scroll together. Horizontal drags that reach an inner scroll view's edge
+// wait for competing pans inside them to fail. Horizontal drags past an edge
 // mid-gesture hand off to an enclosing horizontal scroll view (scrollhandoff.go).
 
 var (
@@ -113,8 +112,8 @@ func anyScrollableAncestor(s objc.ID, accepts func(objc.ID) bool) bool {
 	return false
 }
 
-// scrollPanWaits makes a scroll view's pan wait for the pans of the
-// scroll views inside it, and for the swipe back of the screen around it,
+// scrollPanWaits makes a scroll view's pan wait for competing inner
+// scroll pans and for the swipe back of the screen around it,
 // which fails at once away from the screen's edge: an edge drag goes back
 // instead of scrolling.
 func scrollPanWaits(self objc.ID, cmd objc.SEL, r, other objc.ID) bool {
@@ -122,6 +121,9 @@ func scrollPanWaits(self objc.ID, cmd objc.SEL, r, other objc.ID) bool {
 		inner := other.Send(selView)
 		if inner != 0 && inner != self && objc.Send[bool](inner, selIsKindOf, apple.Class("UIScrollView")) &&
 			inner.Send(selPanRecognizer) == other && objc.Send[bool](inner, selIsDescendant, self) {
+			if outer, child := scrollView(self), scrollView(inner); outer != nil && child != nil && !onTV() {
+				return waitForInnerPan(&outer.sc.config, &child.sc.config)
+			}
 			return true
 		}
 		if inner != 0 && objc.Send[bool](other, selIsKindOf, apple.Class("UIScreenEdgePanGestureRecognizer")) &&

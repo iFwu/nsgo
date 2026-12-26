@@ -6,6 +6,12 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/driver"
 )
 
+// A horizontal scroll pan can stay possible until lift on a vertical drag.
+// Let UIKit arbitrate across axes without holding the list behind that pan.
+func waitForInnerPan(outer, inner *driver.ScrollConfig) bool {
+	return outer.Horizontal || !inner.Horizontal || outer.Zooms() || inner.Zooms()
+}
+
 // panYieldsToAncestor is shared by the native scroll pan and the zoom gate,
 // which only intervenes for horizontal drags.
 func panYieldsToAncestor(dx, dy float64, horizontalOnly bool, inner, ancestor func(horizontal bool, delta float64) bool) bool {

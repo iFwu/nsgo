@@ -6,6 +6,28 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/driver"
 )
 
+func TestWaitForInnerPan(t *testing.T) {
+	vertical := &driver.ScrollConfig{}
+	horizontal := &driver.ScrollConfig{Horizontal: true}
+	zoom := &driver.ScrollConfig{MinZoomScale: 1, MaxZoomScale: 3}
+	for _, tc := range []struct {
+		name         string
+		outer, inner *driver.ScrollConfig
+		wait         bool
+	}{
+		{"horizontal row in a list", vertical, horizontal, false},
+		{"nested lists", vertical, vertical, true},
+		{"nested pagers", horizontal, horizontal, true},
+		{"list in a pager", horizontal, vertical, true},
+		{"row inside a zoom view", zoom, horizontal, true},
+		{"zoomable row", vertical, &driver.ScrollConfig{Horizontal: true, MinZoomScale: 1, MaxZoomScale: 3}, true},
+	} {
+		if got := waitForInnerPan(tc.outer, tc.inner); got != tc.wait {
+			t.Errorf("%s: wait = %v, want %v", tc.name, got, tc.wait)
+		}
+	}
+}
+
 func TestPanYieldsToAncestor(t *testing.T) {
 	type limits struct{ offset, start, end float64 }
 	right := limits{240, 0, 240}

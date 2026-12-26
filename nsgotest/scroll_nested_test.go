@@ -9,6 +9,54 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
+func TestListDragOverHorizontalRow(t *testing.T) {
+	if Target() != "" && Target() != "ios_simulator" {
+		t.Skip("requires touch input")
+	}
+	for _, tc := range []struct {
+		name  string
+		width core.Points
+		drag  core.Point
+	}{
+		{"fitting", 240, core.Point{Y: -120}},
+		{"wide", 480, core.Point{Y: -120}},
+		{"diagonal", 480, core.Point{X: 8, Y: -120}},
+		{"horizontal", 480, core.Point{X: -120}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var movedX, movedY atomic.Bool
+			app := Start(t, func(*core.Scope) core.Node {
+				return core.List{
+					TestID: "list", Style: core.Style{Width: core.Pt(240), Height: core.Pt(180)},
+					Count: func() int { return 4 }, EstimatedSize: 180,
+					OnScroll: func(e core.ScrollEvent) {
+						if e.Offset.Y > 60 {
+							movedY.Store(true)
+						}
+					},
+					Row: func(*core.Scope, core.ListRow) core.Node {
+						return core.Scroll{
+							Horizontal: true, Style: core.Style{Width: core.Pt(240), Height: core.Pt(180)},
+							OnScroll: func(e core.ScrollEvent) {
+								if e.Offset.X > 60 {
+									movedX.Store(true)
+								}
+							},
+							Children: []core.Node{core.View{Style: core.Style{Width: core.Pt(tc.width), Height: core.Pt(180)}}},
+						}
+					},
+				}
+			}, Size(240, 180))
+			// Come back before lifting. A scroll that only takes the final
+			// displacement at lift would miss the outward leg.
+			app.DragAt("id:list", core.Point{X: 165, Y: 150}, tc.drag, core.Point{})
+			if x, y := movedX.Load(), movedY.Load(); x != (tc.drag.Y == 0) || y != (tc.drag.Y != 0) {
+				t.Fatalf("movement during drag: row %v, list %v", x, y)
+			}
+		})
+	}
+}
+
 func TestNestedScrollDragOwnership(t *testing.T) {
 	if Target() != "ios_simulator" {
 		t.Skip("requires UIKit with simulator touch input")
