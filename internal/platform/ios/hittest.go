@@ -84,7 +84,7 @@ func hitTest(self objc.ID, cmd objc.SEL, p apple.CGPoint, event objc.ID) objc.ID
 		return apple.SendSuperPointEvent(self, cmd, p, event)
 	}
 	pe := v.viewProps().PointerEvents
-	if pe == driver.PointerEventsNone {
+	if pe == driver.PointerEventsNone || pe == driver.PointerEventsTouchBackdrop && pointerClick(event) {
 		return 0
 	}
 	b := objc.Send[apple.CGRect](self, selBounds)
@@ -163,6 +163,25 @@ func hitTest(self objc.ID, cmd objc.SEL, p apple.CGPoint, event objc.ID) objc.ID
 		}
 	}
 	return hit
+}
+
+// UIKit can ask for a hit before the new touch appears in allTouches.
+// The current button mask identifies the click even then.
+func pointerClick(event objc.ID) bool {
+	if event == 0 || objc.Send[int](event, selType) != uiEventTouches {
+		return false
+	}
+	buttons := objc.Send[uint](event, sel("buttonMask"))
+	device := touchTypeDirect
+	if buttons == 0 {
+		const began = 0 // UITouchPhaseBegan
+		apple.ForEach(event.Send(sel("allTouches")), func(t objc.ID) {
+			if objc.Send[int](t, sel("phase")) == began {
+				device = objc.Send[int](t, selType)
+			}
+		})
+	}
+	return driver.ClicksThroughBackdrop(pressPointerKind(buttons, device))
 }
 
 // isBackdropHit reports whether hit is v's backdrop view or a subview inside it.

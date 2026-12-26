@@ -126,7 +126,7 @@ func (s *surface) touched(phase driver.GesturePhase, touches, event objc.ID) {
 		}
 		ev := driver.Event{Kind: driver.EventTouch, Phase: phase, Touches: out,
 			Time: time.Duration(at * float64(time.Second))}
-		s.captureTouches(&ev)
+		s.captureTouches(&ev, event)
 		s.engine.Dispatch(ev)
 	}
 	if phase == driver.GestureEnded || phase == driver.GestureCancelled {
@@ -153,11 +153,11 @@ func (s *surface) touchesTaken() {
 	}
 	f.touching = false
 	ev := driver.Event{Kind: driver.EventTouch, Phase: driver.GestureCancelled, Touches: out}
-	s.captureTouches(&ev)
+	s.captureTouches(&ev, 0)
 	s.engine.Dispatch(ev)
 }
 
-func (s *surface) captureTouches(e *driver.Event) {
+func (s *surface) captureTouches(e *driver.Event, event objc.ID) {
 	viewOf := func(native objc.ID) *view {
 		for ; native != 0; native = native.Send(selSuperview) {
 			if v := views[native]; v != nil && v.surface == s {
@@ -170,7 +170,7 @@ func (s *surface) captureTouches(e *driver.Event) {
 		return nil
 	}
 	s.fingers.geometry.Capture(e, func(p driver.Point) driver.NodeID {
-		native := s.native.Send(sel("hitTest:withEvent:"), apple.CGPoint{X: float64(p.X), Y: float64(p.Y)}, objc.ID(0))
+		native := s.native.Send(sel("hitTest:withEvent:"), apple.CGPoint{X: float64(p.X), Y: float64(p.Y)}, event)
 		if v := viewOf(native); v != nil {
 			return v.id
 		}

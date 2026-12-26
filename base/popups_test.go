@@ -2522,6 +2522,63 @@ func TestMenuAndContextMenuNoCloseOnPressOutside(t *testing.T) {
 	})
 }
 
+// A tablet can change input devices between opening a popover and pressing outside.
+func TestPopoverOutsideFollowsThePress(t *testing.T) {
+	env := core.Environment{Idiom: core.IdiomTablet, OS: core.OSIOS, Pointer: core.PointerCoarse}
+	var pressed, cancelled int
+	app := nsgotest.Start(t, func(*core.Scope) core.Node {
+		return core.View{Children: []core.Node{
+			base.Popover{TestID: "trigger", Trigger: core.Text{Content: "More"},
+				OnCancel:   func() { cancelled++ },
+				PopupStyle: core.Style{Width: core.Pt(120), Height: core.Pt(50)},
+				Children:   []core.Node{core.Text{Content: "inside"}}},
+			core.View{Style: core.Style{Height: core.Pt(100)}},
+			core.View{TestID: "row", Style: core.Style{Height: core.Pt(40)}, OnPress: func(core.PressEvent) { pressed++ }},
+			core.Input{TestID: "field", Style: core.Style{Height: core.Pt(40)}},
+		}}
+	}, nsgotest.Environment(env))
+	press := func(id string) { app.PressAt("id:"+id, core.Point{X: 5, Y: 5}) }
+	open := func() {
+		t.Helper()
+		press("trigger")
+		if !app.Exists("text:inside") {
+			t.Fatal("popover did not open")
+		}
+	}
+	at := core.Point{X: 5, Y: 5}
+	open()
+	app.TouchWith("id:row", at, core.PointerState{Pointer: core.PointerMouse}).Lift()
+	if app.Exists("text:inside") || cancelled != 1 || pressed != 1 {
+		t.Fatalf("mouse: open=%v cancels=%d presses=%d", app.Exists("text:inside"), cancelled, pressed)
+	}
+	env.Pointer = core.PointerFine
+	app.SetEnvironment(env)
+	open()
+	finger := app.Touch("id:row", at)
+	if !app.Exists("text:inside") || cancelled != 1 {
+		t.Fatal("the backdrop dismissed on touch down")
+	}
+	finger.Lift()
+	if app.Exists("text:inside") || cancelled != 2 || pressed != 1 {
+		t.Fatalf("finger: open=%v cancels=%d presses=%d", app.Exists("text:inside"), cancelled, pressed)
+	}
+	open()
+	press("field")
+	if app.Exists("text:inside") || cancelled != 3 || !app.Find("id:field").Focused {
+		t.Fatal("clicking a field did not dismiss and focus it in one click")
+	}
+	open()
+	app.Key("escape")
+	if app.Exists("text:inside") || cancelled != 4 {
+		t.Fatal("Escape did not dismiss the popup once")
+	}
+	open()
+	app.TouchWith("id:row", at, core.PointerState{Pointer: core.PointerTouchpad}).Lift()
+	if app.Exists("text:inside") || cancelled != 5 || pressed != 2 {
+		t.Fatalf("trackpad: open=%v cancels=%d presses=%d", app.Exists("text:inside"), cancelled, pressed)
+	}
+}
+
 func TestPopoverTouchBackdropAccessibilityAndNoCloseOnPressOutside(t *testing.T) {
 	// Default touch popover hides its backdrop from assistive technology.
 	app := nsgotest.Start(t, func(*core.Scope) core.Node {

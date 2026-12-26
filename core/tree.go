@@ -4382,7 +4382,7 @@ func (t *Tree) Dispatch(ev driver.Event) {
 		t.dispatchContextMenu(n, ev)
 	case driver.EventPressOutside:
 		if n.hoist != nil && t.overlayOps != nil {
-			t.overlayOps.pressOutside(t, n, ev.Point)
+			t.overlayOps.pressOutside(t, n, ev.Point, ev.Pointer)
 		}
 	case driver.EventGPU:
 		if n.gpu != nil && n.gpu.onEvent != nil && !n.gpu.surf.disposed {

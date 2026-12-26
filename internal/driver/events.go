@@ -741,6 +741,9 @@ const (
 	// PointerEventsOn is auto in a style, where 0 is unset: it stops a
 	// none the view inherits. The core sends it as PointerEventsAuto.
 	PointerEventsOn
+	// PointerEventsTouchBackdrop lets iOS mouse and trackpad clicks
+	// through the whole subtree. Fingers hit it as usual.
+	PointerEventsTouchBackdrop
 )
 
 // Reach reports what a point p, in the coordinates of a view's parent's
@@ -804,6 +807,12 @@ const (
 	// PointerTouchpad is a trackpad or touchpad gesture.
 	PointerTouchpad
 )
+
+// ClicksThroughBackdrop reports which presses pass a touch backdrop
+// and dismiss its popup through EventPressOutside instead.
+func ClicksThroughBackdrop(pointer PointerKind) bool {
+	return pointer == PointerMouse || pointer == PointerTouchpad
+}
 
 // PanActivation decides on the main thread when a drag on a view becomes
 // its pan, so it can share touches with the scroll views around it, as

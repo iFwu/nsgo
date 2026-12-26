@@ -423,7 +423,7 @@ type overlayHooks struct {
 	placeOverlay           func(*Tree, *node, *node, Size)
 	placeTabStops          func(*Tree, *node)
 	followAnchoredOverlays func(*Tree)
-	pressOutside           func(*Tree, *node, Point)
+	pressOutside           func(*Tree, *node, Point, PointerKind)
 }
 
 type modalHooks struct {
@@ -453,6 +453,19 @@ func (t *Tree) ensureModalHooks() {
 			modalEvent:      (*Tree).modalEvent,
 		}
 	}
+}
+
+// WithTouchBackdrop pairs base.Popover with a backdrop while open.
+// A tap goes to the backdrop on release. On iPad a click passes through
+// it and reports OnPressOutside on the way down, as on a desktop.
+func (o Overlay) WithTouchBackdrop(cx *Scope, open func() bool, backdrop Overlay) Node {
+	if env := cx.Env(); env.hostUntracked() == OSIOS && env.idiom.GetUntracked() == IdiomTablet {
+		backdrop.PointerEvents = driver.PointerEventsTouchBackdrop
+		o.mouseOutsideOnly = true
+	} else {
+		o.OnPressOutside = nil
+	}
+	return Group{Show{When: open, Then: func(*Scope) Node { return backdrop }}, o}
 }
 
 func (t *Tree) mountOverlay(cx *Scope, parent *node, o Overlay) {
@@ -1664,8 +1677,11 @@ func (t *Tree) listensForCancel(n *node) bool {
 
 // pressOutside reports a press outside overlay n unless it is closing, or the
 // press landed on its anchor or on what takes presses in a non-closing overlay above it.
-func (t *Tree) pressOutside(n *node, at Point) {
+func (t *Tree) pressOutside(n *node, at Point, pointer PointerKind) {
 	if n.h.pressOutside == nil || hiddenIn(n) || n.hoist.closing {
+		return
+	}
+	if n.hoist.overlay.mouseOutsideOnly && !driver.ClicksThroughBackdrop(pointer) {
 		return
 	}
 	// Its anchor's whole box, what a press on it reaches.

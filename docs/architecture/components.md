@@ -65,7 +65,7 @@ A `ContextMenu` opens on a secondary click, and on touch screens after a finger 
 
 | | Desktops | Touch screens |
 | --- | --- | --- |
-| `Popover` | A press outside closes it and goes on to what is under it | A transparent backdrop overlay (hidden from assistive technology with `AccessibilityElementsHidden`) takes the press outside, unless `NoCloseOnPressOutside` is set |
+| `Popover` | A press outside closes it and goes on to what is under it | A transparent backdrop overlay (hidden from assistive technology with `AccessibilityElementsHidden`) takes the tap outside unless `NoCloseOnPressOutside` is set. On iPad a mouse or trackpad click passes through it and closes the popover as on a desktop |
 | `Tooltip` | After the pointer rests half a second, or at once as the keyboard moves the focus to the trigger | As the keyboard moves the focus to the trigger, or when the app opens it |
 | `HoverCard` | Opens after the pointer rests `OpenDelay` (600 ms) or the focus comes to the trigger, stays while either is on the trigger or the card, closes `CloseDelay` (300 ms) after both left; Escape and a press outside close it at once | A press on the trigger opens and closes it, a press outside closes it and goes on |
 
