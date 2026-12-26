@@ -71,13 +71,24 @@ func TestWheelGestureEventContinuousAndDiscrete(t *testing.T) {
 	}
 }
 
-func TestPinchLocationPreservesLastWhenTouchesLift(t *testing.T) {
+func TestPinchLocation(t *testing.T) {
 	last := driver.Point{X: 88, Y: 64}
-	if got := pinchLocation(2, driver.Point{X: 90, Y: 66}, last); got != (driver.Point{X: 90, Y: 66}) {
-		t.Fatalf("active touches location = %+v, want (90, 66)", got)
-	}
-	if got := pinchLocation(0, driver.Point{}, last); got != last {
-		t.Fatalf("zero touches location = %+v, want last %+v", got, last)
+	at := driver.Point{X: 90, Y: 66}
+	for _, tc := range []struct {
+		phase   driver.GesturePhase
+		touches uint
+		want    driver.Point
+	}{
+		{driver.GestureBegan, 0, at},
+		{driver.GestureChanged, 0, at},
+		{driver.GestureChanged, 2, at},
+		{driver.GestureEnded, 1, last},
+		{driver.GestureEnded, 0, last},
+		{driver.GestureCancelled, 0, last},
+	} {
+		if got := pinchLocation(tc.phase, tc.touches, at, last); got != tc.want {
+			t.Errorf("phase %v with %d touches gave %v, want %v", tc.phase, tc.touches, got, tc.want)
+		}
 	}
 }
 

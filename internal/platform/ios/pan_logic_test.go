@@ -38,3 +38,22 @@ func TestPanGatePhase(t *testing.T) {
 		})
 	}
 }
+
+func TestPanPointerWithButtonDown(t *testing.T) {
+	for _, tc := range []struct {
+		device  driver.PointerKind
+		buttons uint
+		want    driver.PointerKind
+	}{
+		{driver.PointerTouch, 1, driver.PointerMouse},
+		{driver.PointerTouchpad, 1, driver.PointerMouse},
+		{driver.PointerMouse, 1, driver.PointerMouse},
+		{driver.PointerTouch, 0, driver.PointerTouch},
+		{driver.PointerTouchpad, 0, driver.PointerTouchpad},
+		{driver.PointerPen, 0, driver.PointerPen},
+	} {
+		if got := panPointer(tc.device, tc.buttons); got != tc.want {
+			t.Errorf("pan from %v with buttons %d gave %v, want %v", tc.device, tc.buttons, got, tc.want)
+		}
+	}
+}

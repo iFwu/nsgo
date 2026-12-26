@@ -60,12 +60,11 @@ func wheelGestureEvent(state int, continuous bool, at, page, delta, vel driver.P
 	return ev, true
 }
 
-// pinchLocation preserves the last valid pinch focal point when UIKit reports
-// stateEnded or stateCancelled with zero active touches (which makes
-// locationInView: return the origin).
-func pinchLocation(touches uint, at, last driver.Point) driver.Point {
-	if touches > 0 {
-		return at
+// A trackpad transform has a location but no touches throughout the
+// gesture. Only the last callback can lose the centre as fingers lift.
+func pinchLocation(phase driver.GesturePhase, touches uint, at, last driver.Point) driver.Point {
+	if touches < 2 && (phase == driver.GestureEnded || phase == driver.GestureCancelled) {
+		return last
 	}
-	return last
+	return at
 }
