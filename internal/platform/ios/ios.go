@@ -165,6 +165,8 @@ type view struct {
 	area             bool
 	selActions       []driver.SelectionAction
 	longPress        objc.ID
+	selectionPointer objc.ID
+	selectionDrag    *selectionDrag
 	selTap           objc.ID        // an area's tap (selection.go)
 	tsel             *textSelection // a selectable text's own selection (textinput.go)
 

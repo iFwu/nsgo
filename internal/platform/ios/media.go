@@ -261,6 +261,7 @@ func (s *surface) tick() {
 		defer s.measuring(s.animatorWantsFrames() || len(s.motions) > 0 || len(s.transitions) > 0 || len(s.ghosts) > 0 || s.frameWanted.Load())()
 	}
 	now := s.clock()
+	selecting := s.scrollSelection(now)
 	contentAnimated := s.animatorWantsFrames() || len(s.motions) > 0 || len(s.transitions) > 0
 	if s.animator.Running() {
 		s.animator.StepFrame(now)
@@ -303,7 +304,7 @@ func (s *surface) tick() {
 	}
 	apple.YieldFrame()
 	// A monitor closes a frame at every refresh.
-	if !s.pipFramePending && !s.animatorWantsFrames() && len(s.motions) == 0 && len(s.transitions) == 0 && len(s.ghosts) == 0 && !s.frameWanted.Load() && s.perf == nil && !s.geometryAnimating() {
+	if !selecting && !s.pipFramePending && !s.animatorWantsFrames() && len(s.motions) == 0 && len(s.transitions) == 0 && len(s.ghosts) == 0 && !s.frameWanted.Load() && s.perf == nil && !s.geometryAnimating() {
 		s.stopTicking()
 		s.syncDeadline()
 		// The app asked for a frame as the clock stopped, seeing it still

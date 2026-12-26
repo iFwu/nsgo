@@ -654,3 +654,71 @@ func TestTouchBubbleMenuLeavesTheHandlesFree(t *testing.T) {
 		}
 	}
 }
+
+func TestTabletPointerSelection(t *testing.T) {
+	const box = "id:rich-editor-content"
+	s := session(t, "quick brown fox\n\nsecond paragraph\n")
+	app := nsgotest.Start(t, view(s), nsgotest.Environment(core.Environment{
+		OS: core.OSIOS, Idiom: core.IdiomTablet, Pointer: core.PointerFine,
+	}))
+	app.Settle()
+	point := func(pos int) core.Point { return contentPoint(t, app, s, pos) }
+	check := func(want string) {
+		t.Helper()
+		if got := selected(s); got != want || app.Exists("id:rich-editor-selection-handle-start") || app.EditMenu != nil {
+			t.Fatalf("selection %q, want %q without handles or edit menu", got, want)
+		}
+	}
+	mouse := core.PointerState{Pointer: core.PointerMouse}
+	f := app.TouchWith(box, point(2), mouse)
+	if s.State().Selection.Head() != 2 {
+		t.Fatalf("pointer down left caret at %d, want 2", s.State().Selection.Head())
+	}
+	f.Hold(600 * time.Millisecond)
+	check("")
+	f.Move(point(9))
+	check("uick br")
+	f.Lift()
+	app.Key("mod+c")
+	if app.Clipboard != "uick br" {
+		t.Fatalf("copied %q", app.Clipboard)
+	}
+	app.PressAtWith(box, point(5), core.Modifiers{Shift: true})
+	check("uic")
+	app.Advance(time.Second)
+	for _, want := range []string{"", "brown", "quick brown fox"} {
+		app.PressAt(box, point(9))
+		check(want)
+	}
+	f = app.Touch(box, point(9))
+	f.Hold(600 * time.Millisecond)
+	f.Lift()
+	if selected(s) != "brown" || !app.Exists("id:rich-editor-selection-handle-start") || app.EditMenu == nil {
+		t.Fatal("finger lost its word selection, handles or menu")
+	}
+	f = app.TouchWith(box, point(7), mouse)
+	f.Move(point(10))
+	f.Lift()
+	check("bro")
+}
+
+func TestTabletPointerSelectionScroll(t *testing.T) {
+	const box = "id:rich-editor-content"
+	s := session(t, strings.Repeat("quick brown fox\n\n", 60))
+	app := nsgotest.Start(t, view(s), nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomTablet}))
+	app.Settle()
+	port := app.Find("id:rich-editor-scroll")
+	f := app.TouchWith(box, contentPoint(t, app, s, 2), core.PointerState{Pointer: core.PointerMouse})
+	f.Move(core.Point{X: 30, Y: port.Frame.Size.Height - 3})
+	head := s.State().Selection.Head()
+	app.Advance(160 * time.Millisecond)
+	if port.Offset.Y <= 0 || s.State().Selection.Head() <= head || s.State().Selection.Anchor() != 2 {
+		t.Fatalf("at edge, scroll=%v selection=%d..%d, want past %d", port.Offset, s.State().Selection.Anchor(), s.State().Selection.Head(), head)
+	}
+	f.Cancel()
+	y := port.Offset.Y
+	app.Advance(160 * time.Millisecond)
+	if port.Offset.Y != y {
+		t.Fatal("cancel left edge scrolling running")
+	}
+}

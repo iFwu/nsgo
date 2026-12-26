@@ -63,6 +63,7 @@ type editMenuState struct {
 
 // touchState holds a View's touch selection, handles, long-press sweep and edit menu state.
 type touchState struct {
+	pointer   bool
 	hasRange  bool
 	from, to  int
 	drag      *handleDrag
@@ -388,14 +389,27 @@ func (v *rv) sweepArmed(page core.Point) bool {
 	return v.touch.hasSweep && !nearPoint(v.touch.pressPage, page, sweepSlop)
 }
 
-func (v *rv) touchDown() {
+func (v *rv) touchDown(e core.PressEvent) {
 	v.touch.dragged = false
 	v.touch.hasSweep = false
 	v.touch.sweeping = false
 	v.touch.menuOnLift = false
+	v.touch.pointer = e.Pointer == core.PointerMouse
+	if v.touch.pointer {
+		v.forgetTap()
+		v.closeEditMenu()
+		if v.touch.hasRange {
+			v.touch.hasRange = false
+			v.bumpTouch()
+		}
+		v.pressDown(e.Position, e.Clicks, e.Modifiers)
+	}
 }
 
-func (v *rv) touchUp() {
+func (v *rv) touchUp(core.PressEvent) {
+	if !v.press.dragging {
+		v.touch.pointer = false
+	}
 	// A sweep extends the word of a long press while its finger stays down: a later touch scrolls or taps. The press also ends as the sweep takes its touch.
 	if !v.touch.sweeping {
 		v.touch.hasSweep = false
@@ -712,7 +726,9 @@ func (v *rv) handleView(cx *core.Scope, edge handleEdge) core.Node {
 			return st
 		},
 		Responder: &core.Responder{
-			Claims:      []core.TouchClaim{{Ask: func(core.ResponderEvent) bool { return at.GetUntracked().ok }}},
+			Claims: []core.TouchClaim{{Ask: func(e core.ResponderEvent) bool {
+				return e.Pointer != core.PointerMouse && !v.touch.pointer && at.GetUntracked().ok
+			}}},
 			Keep:        true,
 			OnGrant:     func(e core.ResponderEvent) { v.beginHandleDrag(edge, e.PagePosition) },
 			OnMove:      func(e core.ResponderEvent) { v.handleDragTo(e.PagePosition) },

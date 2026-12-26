@@ -1543,6 +1543,8 @@ type ViewProps struct {
 	// (View.Responder), so a press on it is the view's and selection
 	// areas behind it do not select.
 	TouchResponder bool
+	// PointerSelection delivers a custom editor's pointer press immediately on iOS.
+	PointerSelection bool
 	// SelectionArea is a view's, Selectable, ContinuesText and SelectionColor a text's.
 	SelectionArea  bool
 	Selectable     Selectable
