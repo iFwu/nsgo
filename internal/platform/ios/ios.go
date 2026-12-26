@@ -1806,7 +1806,7 @@ func alertAnswer(ctrl objc.ID, id uint32, index int) driver.Event {
 
 // pressOutside reports a touch going down to each view listening for
 // presses outside it that holds neither the view touched nor the point.
-func (s *surface) pressOutside(touch objc.ID) {
+func (s *surface) pressOutside(touch, event objc.ID) {
 	hit := touch.Send(sel("view"))
 	var at driver.Point
 	found := false
@@ -1824,7 +1824,8 @@ func (s *surface) pressOutside(touch objc.ID) {
 		if inside || (hit != 0 && objc.Send[bool](hit, sel("isDescendantOfView:"), v.native)) {
 			continue
 		}
-		s.engine.Dispatch(driver.Event{Kind: driver.EventPressOutside, ID: v.id, Point: at})
+		pointer := hitPointerKind(uiEventTouches, objc.Send[uint](event, sel("buttonMask")), objc.Send[int](touch, selType))
+		s.engine.Dispatch(driver.Event{Kind: driver.EventPressOutside, ID: v.id, Point: at, Pointer: pointer})
 	}
 }
 
@@ -1838,7 +1839,7 @@ func watcherBegan(self objc.ID, cmd objc.SEL, touches, event objc.ID) {
 			return
 		}
 		s.engine.InputModality(driver.ModalityPointer)
-		apple.ForEach(touches, s.pressOutside)
+		apple.ForEach(touches, func(t objc.ID) { s.pressOutside(t, event) })
 		apple.ForEach(touches, s.clearTouched)
 		apple.ForEach(touches, s.resignTouched)
 		if isContextClick(event) && s.contextMenu(touches.Send(selAnyObject), event) {

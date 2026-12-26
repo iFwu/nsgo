@@ -8,7 +8,7 @@ import (
 // Popover shows content beside its trigger: pressing the trigger opens
 // it, pressing outside or Escape closes it. On desktops a press outside
 // goes on to what is under the pointer; on touch screens a transparent
-// backdrop takes it, so it only closes the popover.
+// backdrop takes it, except for mouse and trackpad clicks on iPad.
 type Popover struct {
 	Open         func() bool
 	DefaultOpen  bool
@@ -87,23 +87,22 @@ func (p Popover) Render(cx *core.Scope) core.Node {
 				Children: p.Children, Role: core.RoleDialog, OnPosition: p.OnPosition, Ref: panel,
 				OnCancel: func() { st.cancel(ReasonCancel, p.NoCloseOnEscape) },
 			}, parts.Of(p.PopupClass, p.PopupStyle, p.PopupStyleFunc))
+			popup.OnPressOutside = func(core.Point) { outside() }
 			if core.Untracked(cx, cx.Env().Desktop) {
-				popup.OnPressOutside = func(core.Point) { outside() }
 				return popup
 			}
 			if p.NoCloseOnPressOutside {
+				popup.OnPressOutside = nil
 				return popup
 			}
-			// The backdrop leaves as the popover closes, so a press goes
-			// on while it goes.
-			return core.Group{core.Show{When: st.open, Then: func(*core.Scope) core.Node { return touchBackdrop(outside) }}, popup}
+			return popup.WithTouchBackdrop(cx, st.open, touchBackdrop(outside))
 		}},
 	}
 }
 
 // touchBackdrop is a transparent layer over the root view that takes a
 // press outside a popup on a touch screen, so it goes no further.
-func touchBackdrop(press func()) core.Node {
+func touchBackdrop(press func()) core.Overlay {
 	return core.Overlay{
 		Style:                       parts.Cover,
 		AccessibilityElementsHidden: func() bool { return true },

@@ -217,7 +217,8 @@ func (a *App) TouchWith(selector string, at driver.Point, device core.PointerSta
 	if device.Pointer != driver.PointerUnknown {
 		f.pointer = device.Pointer
 	}
-	for p := a.viewAtWith(start, f.pointer, func(*View) bool { return true }); p != nil; p = p.Parent {
+	hit := a.viewAtWith(start, f.pointer, func(*View) bool { return true })
+	for p := hit; p != nil; p = p.Parent {
 		f.chain = append(f.chain, p)
 	}
 	if len(a.fingers) == 0 {
@@ -232,12 +233,15 @@ func (a *App) TouchWith(selector string, at driver.Point, device core.PointerSta
 	// It names the view it went down on, as a platform that knows.
 	if f.reporting {
 		var target driver.NodeID
-		if len(f.chain) != 0 {
-			target = f.chain[0].ID
+		if hit != nil {
+			target = hit.ID
 		}
 		a.touchFinger(f, driver.GestureBegan, target)
 	}
-	a.pressOutside(v, start)
+	if hit == nil {
+		hit = v
+	}
+	a.pressOutsideWith(hit, start, f.pointer)
 	a.pressIn(f)
 	a.done()
 	return &Finger{a: a, f: f, view: v, matrix: v.pageMatrix()}

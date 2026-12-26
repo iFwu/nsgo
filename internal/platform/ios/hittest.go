@@ -85,7 +85,7 @@ func hitTest(self objc.ID, cmd objc.SEL, p apple.CGPoint, event objc.ID) objc.ID
 	}
 	props := v.viewProps()
 	pe := props.PointerEvents
-	if pe == driver.PointerEventsNone {
+	if pe == driver.PointerEventsNone || pe == driver.PointerEventsTouchBackdrop && pointerClick(event) {
 		return 0
 	}
 	b := objc.Send[apple.CGRect](self, selBounds)
@@ -179,6 +179,10 @@ func hitTest(self objc.ID, cmd objc.SEL, p apple.CGPoint, event objc.ID) objc.ID
 		}
 	}
 	return hit
+}
+
+func pointerClick(event objc.ID) bool {
+	return event != 0 && objc.Send[int](event, selType) == uiEventTouches && driver.ClicksThroughBackdrop(hitPointer(event))
 }
 
 func hitPointer(event objc.ID) driver.PointerKind {

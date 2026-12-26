@@ -55,6 +55,7 @@ func TestHitTestNeedsRule(t *testing.T) {
 		{"pointer-events box-none", driver.PointerEventsBoxNone, none, driver.Bounds{}, false, false, false, driver.SelectableOff, true},
 		{"pointer-events box-only", driver.PointerEventsBoxOnly, none, driver.Bounds{}, false, false, false, driver.SelectableOff, true},
 		{"hover only", driver.PointerEventsHoverOnly, none, driver.Bounds{}, false, false, false, driver.SelectableOff, true},
+		{"touch backdrop", driver.PointerEventsTouchBackdrop, none, driver.Bounds{}, false, false, false, driver.SelectableOff, true},
 		{"hit slop", driver.PointerEventsAuto, driver.Edges{Top: 8}, driver.Bounds{}, false, false, false, driver.SelectableOff, true},
 		{"overflow", driver.PointerEventsAuto, none, driver.Bounds{Size: driver.Size{Width: 20, Height: 20}}, false, false, false, driver.SelectableOff, true},
 		{"transformed children", driver.PointerEventsAuto, none, driver.Bounds{}, true, false, false, driver.SelectableOff, true},
@@ -68,5 +69,24 @@ func TestHitTestNeedsRule(t *testing.T) {
 				t.Fatalf("hitTestNeedsRule = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestTouchBackdropClick(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		buttons   uint
+		touchType int
+		pass      bool
+	}{
+		{"finger", 0, 0, false},
+		{"pencil", 0, 2, false},
+		{"indirect", 0, 1, true},
+		{"indirect pointer", 0, 3, true},
+		{"primary button without an indirect touch", 1, 0, true},
+	} {
+		if got := driver.ClicksThroughBackdrop(hitPointerKind(uiEventTouches, tc.buttons, tc.touchType)); got != tc.pass {
+			t.Errorf("%s: pass = %v, want %v", tc.name, got, tc.pass)
+		}
 	}
 }

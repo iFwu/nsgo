@@ -315,6 +315,10 @@ func (a *App) countClick(v *View, at driver.Point) {
 // pressOutside reports a press at at to the overlays that listen and do
 // not hold v.
 func (a *App) pressOutside(v *View, at driver.Point) {
+	a.pressOutsideWith(v, at, a.defaultPanPointer())
+}
+
+func (a *App) pressOutsideWith(v *View, at driver.Point, pointer driver.PointerKind) {
 	var outside []*View
 	walk(a.views[a.rootID], func(o *View) {
 		if o.Events.Has(driver.EventPressOutside) && !v.within(o) {
@@ -322,7 +326,7 @@ func (a *App) pressOutside(v *View, at driver.Point) {
 		}
 	})
 	for _, o := range outside {
-		a.send(o, driver.Event{Kind: driver.EventPressOutside, Point: at})
+		a.send(o, driver.Event{Kind: driver.EventPressOutside, Point: at, Pointer: pointer})
 	}
 }
 
@@ -410,6 +414,9 @@ func (a *App) pickAt(p driver.Point, pointer driver.PointerKind, hover bool, ok 
 			props.PointerEvents = driver.PointerEventsBoxOnly
 		}
 		props.HitSlop = props.HitSlopFor(pointer)
+		if !hover && props.PointerEvents == driver.PointerEventsTouchBackdrop && driver.ClicksThroughBackdrop(pointer) {
+			return nil
+		}
 		var clip *driver.ClipPath
 		if s.Effects != nil {
 			clip = s.Effects.ClipPath

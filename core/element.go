@@ -1409,7 +1409,8 @@ type Overlay struct {
 	PointerEvents PointerEvents
 
 	// OnPressOutside receives presses outside the overlay and its anchor.
-	OnPressOutside func(at Point)
+	OnPressOutside   func(at Point)
+	mouseOutsideOnly bool
 	// OnCancel receives Escape or back while it is the topmost overlay
 	// that listens.
 	OnCancel func()
