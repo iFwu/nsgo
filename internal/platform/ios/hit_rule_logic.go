@@ -8,7 +8,7 @@ import "github.com/nsgo-dev/nsgo/internal/driver"
 // UIKit's own hitTest, which stays in C.
 func hitTestNeedsRule(pe driver.PointerEvents, slop driver.Edges, overflow driver.Bounds, transformed, glassInteractive, area bool, selectable driver.Selectable) bool {
 	switch pe {
-	case driver.PointerEventsNone, driver.PointerEventsBoxNone, driver.PointerEventsBoxOnly:
+	case driver.PointerEventsNone, driver.PointerEventsBoxNone, driver.PointerEventsBoxOnly, driver.PointerEventsHoverOnly:
 		return true
 	}
 	return slop != (driver.Edges{}) || overflow != (driver.Bounds{}) || transformed ||

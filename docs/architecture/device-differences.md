@@ -37,6 +37,7 @@ Hover-only UI requires a fine pointing device (`Env.Pointer() == core.PointerFin
 | `ui.Sidebar` | Collapsible section arrow revealed on hover/focus and trailing fade; otherwise always shown with room beside trailing | `Env.Pointer() == core.PointerFine` |
 | `ui.MenuItem` | Row hover in a popup | `!base.OnSheet(cx)` |
 | `base/diff` | A drag over the line numbers selects lines | Pointer drag |
+| `base.Scrollbar` | Reveal a scrollable track in `ScrollbarHover` mode | Desktop pointer events or a UIKit hover, even when touch is primary |
 | `base/datatable` | Its own scroll bars; touch screens show the system's indicator | `Env.Desktop` |
 
 ## Shortcut hints

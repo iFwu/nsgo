@@ -90,6 +90,18 @@ func hitTest(self objc.ID, cmd objc.SEL, p apple.CGPoint, event objc.ID) objc.ID
 	b := objc.Send[apple.CGRect](self, selBounds)
 	frame := driver.Bounds{Size: driver.Size{Width: driver.Points(b.Size.Width), Height: driver.Points(b.Size.Height)}}
 	at := driver.Point{X: driver.Points(p.X - b.Origin.X), Y: driver.Points(p.Y - b.Origin.Y)}
+	// UIKit normally skips a fully transparent view. Only hover can
+	// reveal a hidden track, so keep touches and scrolls going through.
+	if pe == driver.PointerEventsHoverOnly {
+		if event == 0 || objc.Send[int](event, selType) != uiEventHover ||
+			objc.Send[bool](self, sel("isHidden")) || !objc.Send[bool](self, sel("isUserInteractionEnabled")) {
+			return 0
+		}
+		if own, _ := driver.ReachView(frame.Size, nil, driver.Bounds{}, false, v.shownClipPath(), at); own {
+			return self
+		}
+		return 0
+	}
 	own, children := driver.ReachView(frame.Size, v.viewProps(), v.overflow, v.transformedKids, v.shownClipPath(), at)
 	visible := func() bool {
 		return !objc.Send[bool](self, sel("isHidden")) &&

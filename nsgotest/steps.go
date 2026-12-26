@@ -385,10 +385,15 @@ func (a *App) pressableAt(p driver.Point) *View {
 // viewAt returns the topmost visible view at the surface point p that ok
 // accepts, as a pointer there finds it.
 func (a *App) viewAt(p driver.Point, ok func(*View) bool) *View {
+	return a.pickAt(p, false, ok)
+}
+
+func (a *App) pickAt(p driver.Point, hover bool, ok func(*View) bool) *View {
 	var visit func(*View, driver.Point) *View
 	visit = func(v *View, at driver.Point) *View {
 		s := v.Animated.Apply(v.Style)
-		if s.Hidden || (v.Kind != KindModal && s.Opacity <= 0) || v.Node != nil {
+		track := hover && v.Props.PointerEvents == driver.PointerEventsHoverOnly
+		if s.Hidden || (v.Kind != KindModal && s.Opacity <= 0 && !track) || v.Node != nil {
 			return nil
 		}
 		local, mapped := driver.IntoView(v.placed(), v.pointerMatrix(), at)
@@ -396,6 +401,9 @@ func (a *App) viewAt(p driver.Point, ok func(*View) bool) *View {
 			return nil
 		}
 		props := v.Props.driverProps()
+		if track {
+			props.PointerEvents = driver.PointerEventsBoxOnly
+		}
 		var clip *driver.ClipPath
 		if s.Effects != nil {
 			clip = s.Effects.ClipPath

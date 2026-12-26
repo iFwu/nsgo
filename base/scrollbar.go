@@ -483,13 +483,17 @@ func (s Scrollbar) Render(cx *core.Scope) core.Node {
 			first = false
 		})
 	})
-	env := cx.Env()
-	// Only a bar with something to scroll takes the pointer while hidden; with
-	// the content in view it stays out of the pointer's way.
-	hoverReveals := func() bool { return c.mode() == ScrollbarHover && env.Desktop() && c.scrollRange() > 1 }
-	takes := func() bool { return shown.Get() || hoverReveals() }
+	track := func() core.PointerEvents {
+		if shown.Get() {
+			return core.PointerEventsAuto
+		}
+		if c.mode() == ScrollbarHover && c.scrollRange() > 1 {
+			return cx.Env().ScrollbarHoverEvents()
+		}
+		return core.PointerEventsNone
+	}
 	inner := func() core.PointerEvents {
-		if takes() {
+		if track() == core.PointerEventsAuto {
 			return core.PointerEventsBoxNone
 		}
 		return core.PointerEventsNone
@@ -540,10 +544,7 @@ func (s Scrollbar) Render(cx *core.Scope) core.Node {
 	}
 	return core.View{Class: s.Class, Style: base.Merge(s.Style), Label: s.Label, TestID: s.TestID, NoFocus: true,
 		StyleFunc: func() core.Style {
-			out := core.Style{PointerEvents: core.PointerEventsNone}
-			if takes() {
-				out.PointerEvents = core.PointerEventsAuto
-			}
+			out := core.Style{PointerEvents: track()}
 			if s.StyleFunc != nil {
 				out = out.Merge(s.StyleFunc())
 			}
