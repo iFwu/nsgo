@@ -7,9 +7,9 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// HoverCard previews what Trigger points at on a surface beside it: after
-// the pointer rests or the focus stays on a desktop, as a press on a touch
-// screen. Trigger keeps its own role, presses and look.
+// HoverCard previews what Trigger points at on a surface beside it when
+// the pointer rests on it. Desktop focus or a tap on a touch screen can
+// also open it. Trigger keeps its own role, presses and look.
 type HoverCard struct {
 	Open         func() bool
 	OnOpenChange func(open bool, reason base.Reason)

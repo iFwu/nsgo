@@ -15,8 +15,7 @@ import (
 const tooltipDelay = 500 * time.Millisecond
 
 // mountTooltip shows tip in a hint overlay above n while the pointer
-// rests on it, on desktops, or the focus the keyboard moved is on it, at
-// once, until it leaves or Escape is pressed.
+// rests on it, or at once when the keyboard moves focus onto it.
 func (t *Tree) mountTooltip(cx *Scope, n *node, tip Node) {
 	if n.ref == nil {
 		t.setRef(n, &Ref{})
@@ -52,7 +51,7 @@ func (t *Tree) mountTooltip(cx *Scope, n *node, tip Node) {
 		hovered.Set(false)
 	}
 	n.ownExtra().tip = &tooltipHooks{content: content, textDirty: true, show: func() {
-		if cx.Env().Desktop() && stop == nil {
+		if stop == nil {
 			stop = cx.AfterFunc(tooltipDelay, func() { stop = nil; hovered.Set(true) })
 		}
 	}, hide: hide, focus: focused.Set}
@@ -184,15 +183,13 @@ func (t *Tree) mountSpanTooltip(cx *Scope, n *node) *spanTooltip {
 }
 
 // show shows tip above line, a box in the surface, once the mouse has
-// rested there for tooltipDelay on desktops.
+// rested there for tooltipDelay.
 func (st *spanTooltip) show(tip Node, line Bounds) {
 	st.hide()
 	st.tip = tip
 	st.made.Set(st.made.GetUntracked() + 1)
 	st.anchor.Set(line)
-	if st.cx.Env().Desktop() {
-		st.stop = st.cx.AfterFunc(tooltipDelay, func() { st.stop = nil; st.shown.Set(true) })
-	}
+	st.stop = st.cx.AfterFunc(tooltipDelay, func() { st.stop = nil; st.shown.Set(true) })
 }
 
 func (st *spanTooltip) hide() {

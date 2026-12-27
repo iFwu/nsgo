@@ -344,12 +344,12 @@ type View struct {
 	// AccessibilityCurrent marks the view the current item of a set while it returns one, as a pagination's page or a wizard's step: aria-current on the web; the other backends do not report it yet.
 	AccessibilityCurrent func() AccessibilityCurrent
 	// Tooltip shows above the view, 4 points away, once the pointer has
-	// rested on it for half a second on desktops, until the pointer leaves
-	// or presses; it never takes the pointer. The keyboard moving the
-	// focus onto the view or into it shows it at once, in every idiom,
-	// until the focus leaves or Escape is pressed; a press that focuses
-	// it leaves it to the pointer. Touch screens show none otherwise. A
-	// HintTooltip (base.Tooltip) decides itself when and where it shows.
+	// rested on it for half a second, until the pointer leaves or presses.
+	// It never takes the pointer. When the keyboard moves focus onto
+	// or into the view, it shows at once until focus leaves or Escape
+	// is pressed. A press that focuses the view leaves the tooltip to
+	// the pointer. A HintTooltip (base.Tooltip) decides for itself
+	// when and where it shows.
 	Tooltip    Node
 	TestID     string
 	TestIDFunc func() string
@@ -551,8 +551,7 @@ type Span struct {
 	OnMouseEnter, OnMouseLeave func(MouseEvent)
 	// Tooltip shows above the line of the span under the mouse, as a
 	// View's Tooltip does for the pointer: once it has rested on the
-	// span's characters for half a second on desktops, until it leaves
-	// them or presses.
+	// span's characters for half a second, until it leaves them or presses.
 	Tooltip Node
 	// Attachment, when set, is a view in the text's lines in place of Content: laid out at its content size, it wraps with the words around it and takes its own presses. Style is then its view's style, and Style.VerticalAlign places it in its line, else the VerticalAlign of the one view Attachment makes; aligned to the baseline, the first text line inside the view supplies its baseline, and an Em canvas puts its own baseline on the line's (Canvas.Em). Content is then what copying text takes in its place, as a formula copies as its TeX, and without it a copy leaves the attachment out; screen readers read the attachment's labels instead. When a Text's SpansFunc runs again, each attachment the new spans hold again, with the same Class and Style, keeps its view, whatever text lies around it and wherever it moves among the others; only the new ones are made, and those the spans no longer hold go. An attachment is the same as the same pointer, or as an equal value of a type that compares; a Func, or a struct holding a func or a slice, as View does, is never the same, so a SpansFunc that should keep such an attachment's view gives a pointer to it, made once.
 	Attachment Node

@@ -283,6 +283,77 @@ func TestDesktopPopupsGoAtOnceWithReducedMotion(t *testing.T) {
 	}
 }
 
+func TestHoverCardOnTabletWithPointerAndTouch(t *testing.T) {
+	var reasons []base.Reason
+	app := nsgotest.Start(t, func(*core.Scope) core.Node {
+		return core.View{Style: core.Style{Padding: core.All(40)}, Children: []core.Node{
+			base.HoverCard{
+				Trigger:      core.Text{TestID: "target", Content: "Preview"},
+				Children:     []core.Node{core.Text{TestID: "card", Content: "Details"}},
+				OnOpenChange: func(_ bool, reason base.Reason) { reasons = append(reasons, reason) },
+			},
+		}}
+	}, nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomTablet}))
+	at := core.Point{X: 5, Y: 5}
+	app.Hover("id:target")
+	app.Advance(500 * time.Millisecond)
+	if app.Exists("id:card") {
+		t.Fatal("the card opened before the pointer rested")
+	}
+	app.Advance(150 * time.Millisecond)
+	app.Find("id:card")
+	app.Hover("id:card")
+	app.Advance(time.Second)
+	app.Find("id:card")
+	app.HoverOut()
+	app.Advance(200 * time.Millisecond)
+	app.Find("id:card")
+	app.Advance(150 * time.Millisecond)
+	if app.Exists("id:card") {
+		t.Fatal("the card stayed after the pointer left")
+	}
+
+	for _, p := range []core.PointerKind{core.PointerMouse, core.PointerTouchpad} {
+		app.TouchWith("id:target", at, core.PointerState{Pointer: p}).Lift()
+		if app.Exists("id:card") {
+			t.Fatalf("a click with %v acted as a tap", p)
+		}
+	}
+	app.Touch("id:target", at).Lift()
+	app.Find("id:card")
+	app.Touch("id:target", at).Lift()
+	if app.Exists("id:card") || !slices.Equal(reasons, []base.Reason{base.ReasonHover, base.ReasonHover, base.ReasonTriggerPress, base.ReasonTriggerPress}) {
+		t.Fatalf("the two taps did not toggle the card after hover: %v", reasons)
+	}
+}
+
+func TestTabletHoverCardPressableTrigger(t *testing.T) {
+	var presses []core.PointerKind
+	app := nsgotest.Start(t, func(*core.Scope) core.Node {
+		return base.HoverCard{
+			Trigger: core.View{TestID: "link", Style: core.Style{Height: core.Pt(40)},
+				OnPress: func(e core.PressEvent) { presses = append(presses, e.Pointer) }},
+			Children: []core.Node{core.Text{Content: "Preview"}},
+		}
+	}, nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomTablet}))
+	want := []core.PointerKind{core.PointerMouse, core.PointerTouchpad, core.PointerTouch}
+	for _, p := range want {
+		app.Hover("id:link")
+		app.TouchWith("id:link", core.Point{X: 5, Y: 5}, core.PointerState{Pointer: p}).Lift()
+		app.Advance(time.Second)
+		if app.Exists("text:Preview") {
+			t.Fatalf("the delayed hover opened after pressing the link with %v", p)
+		}
+		app.HoverOut()
+	}
+	if !slices.Equal(presses, want) {
+		t.Fatalf("link presses = %v", presses)
+	}
+	app.Hover("id:link")
+	app.Advance(time.Second)
+	app.Find("text:Preview")
+}
+
 func TestViewTooltipsShowOnHoverOnDesktops(t *testing.T) {
 	app := startDesktop(t, func(cx *core.Scope) core.Node {
 		return core.View{Style: core.Style{Padding: core.All(40)}, Children: []core.Node{
