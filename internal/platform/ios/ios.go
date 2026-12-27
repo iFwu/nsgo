@@ -658,6 +658,7 @@ func loadUIKit() {
 		[]objc.MethodDef{{Cmd: sel("scene:willConnectToSession:options:"), Fn: sceneWillConnect},
 			{Cmd: sel("sceneDidDisconnect:"), Fn: sceneDidDisconnect},
 			{Cmd: sel("sceneDidBecomeActive:"), Fn: sceneDidBecomeActive},
+			{Cmd: sel("sceneWillResignActive:"), Fn: resetSceneScroll},
 			{Cmd: sel("sceneWillEnterForeground:"), Fn: sceneWillEnterForeground},
 			{Cmd: sel("sceneDidEnterBackground:"), Fn: sceneDidEnterBackground},
 			{Cmd: sel("scene:continueUserActivity:"), Fn: sceneContinueActivity},
@@ -956,6 +957,7 @@ func sceneDidBecomeActive(self objc.ID, cmd objc.SEL, scene objc.ID) {
 	if runner != nil {
 		runner.quitLife.enterForeground()
 	}
+	resetSceneScroll(self, cmd, scene)
 	rebuildKeyMenus(self, cmd, scene)
 }
 
@@ -1088,6 +1090,9 @@ func (s *surface) detach() {
 	s.dismissAppClipOverlay()
 	if s.window == 0 {
 		return
+	}
+	if m := s.scrollMeter(); m != nil {
+		m.reset()
 	}
 	s.dropLink()
 	w := s.window
@@ -1549,6 +1554,9 @@ func (s *surface) observe() {
 	for name, state := range lifecycleNote {
 		on(apple.Global(uikitPath, name), func(objc.ID) {
 			lifecycleNow = state
+			if m := s.scrollMeter(); m != nil {
+				m.reset()
+			}
 			if state == driver.LifecycleActive && s.shareWake != nil {
 				s.shareWake()
 			}
@@ -2882,6 +2890,9 @@ func (s *surface) delete(v *view, kept bool) {
 	}
 	delete(s.ownTexts, v.id)
 	if v.sc != nil {
+		if m := s.scrollMeter(); m != nil {
+			m.end(v.id)
+		}
 		s.clearDragHandoff(v)
 		releaseTVScroll(v)
 		for i := range v.sc.edges {
@@ -3657,6 +3668,9 @@ func scrolled(self objc.ID, _ objc.SEL, _ objc.ID) {
 	o := objc.Send[apple.CGPoint](self, selContentOffset)
 	offset := driver.Point{X: driver.Points(o.X), Y: driver.Points(o.Y)}
 	if v.sc != nil {
+		if m := v.surface.scrollMeter(); m != nil {
+			m.offset(v.id, offset, v.surface.inBatch)
+		}
 		v.sc.at = offset
 	}
 	scrolled := v.surface.animator.Scroll(v.id, offset)

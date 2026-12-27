@@ -3,6 +3,7 @@
 package ios_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -22,5 +23,14 @@ func TestClosingASurfaceStopsItsHud(t *testing.T) {
 	}
 	if !removed {
 		t.Error("a closed surface keeps its HUD's panel")
+	}
+}
+
+func TestTabletScrollHud(t *testing.T) {
+	nsgotest.Start(t, func(*core.Scope) core.Node { return core.View{} })
+	head, timing, details, fits := ios.TabletScrollHudForTest()
+	if !fits || !strings.Contains(head, "≈ 120.0 FPS") || !strings.Contains(head, "LAST") ||
+		!strings.Contains(timing, "120.0 Hz") || !strings.Contains(details, "ENGINE") {
+		t.Fatalf("fits %v, %q, %q, %q", fits, head, timing, details)
 	}
 }

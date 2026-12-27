@@ -601,6 +601,9 @@ func scrollWillDrag(self objc.ID, _ objc.SEL, _ objc.ID) {
 		if objc.Send[bool](self, sel("isDecelerating")) || v.surface.takeHandoffGlide(v.id) {
 			v.scrollEvent(driver.EventMomentumEnd)
 		}
+		if m := v.surface.scrollMeter(); m != nil {
+			m.begin(v.id, v.sc.at)
+		}
 		v.scrollEvent(driver.EventScrollDragStart)
 	}
 }
@@ -652,6 +655,9 @@ func scrollWillEndDrag(self objc.ID, _ objc.SEL, _ objc.ID, velocity apple.CGPoi
 
 func scrollDidEndDrag(self objc.ID, _ objc.SEL, _ objc.ID, decelerate bool) {
 	if v := scrollView(self); v != nil {
+		if m := v.surface.scrollMeter(); m != nil {
+			m.lifted(v.id, decelerate)
+		}
 		v.pulledToRefresh()
 		v.scrollEvent(driver.EventScrollDragEnd)
 		if decelerate {
@@ -664,6 +670,9 @@ func scrollDidEndDrag(self objc.ID, _ objc.SEL, _ objc.ID, decelerate bool) {
 
 func scrollDidEndGlide(self objc.ID, _ objc.SEL, _ objc.ID) {
 	if v := scrollView(self); v != nil {
+		if m := v.surface.scrollMeter(); m != nil && m.gliding {
+			m.end(v.id)
+		}
 		v.scrollEvent(driver.EventMomentumEnd)
 		v.scrollEvent(driver.EventScrollEnd)
 	}

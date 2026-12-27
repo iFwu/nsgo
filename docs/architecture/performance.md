@@ -19,7 +19,7 @@ Expensive capability probes, framework loads and system-service IPCs stay off th
 - The engine goroutine records every wake-up that produced a commit with `RecordCommit`: the app's code and the core's work, the mount items the commit emitted, named per-phase commit timings (`CommitPhases`: `Apply`, `Components`, `Flush`, `Layout`, `Cull`, `Lists`, `Text`, `Commands`, `Mount`, enabled only while a monitor or trace is active), and per-window `WorkCounts` (layout, text measure/prepare/layout-sharing, class-style cache hits and misses, and list binds). `RecordBusy` records how long each wake-up was busy.
 - `engine.Options.Perf` installs a monitor; nil measures nothing and costs one check per wake-up.
 - The main thread records its work with `RecordWork`: applying batches, stepping animations, handling input; `dirty` says whether the work changes what the screen shows.
-- It closes a frame at every display refresh with `Vsync`. A refresh in which something changed is a frame the screen showed, and its cost is the main-thread work since the previous refresh; refreshes that changed nothing are not frames.
+- It closes a frame at every display refresh with `Vsync`. A refresh marked dirty counts as a frame. Its cost is the main-thread work since the previous refresh. This measures activity, not presentation.
 - A batch carries `MountBatch.Sent` while a monitor measures, so the platform can report how long it waited between the engine goroutine and the main thread with `RecordLatency`.
 - The process' CPU, memory and (on macOS) GPU arrive with `SetProcess` from the platform's sampler.
 
@@ -31,14 +31,16 @@ Any build shows one when started with `--nsgo-fps` (`internal/backend/flags.go`)
 
 The panel sits at the top right of the surface (below the safe area on iOS and whole-page web views), lets the pointer through, and is redrawn every 500 ms; on macOS it fades out while the pointer is over it. Its sizes, colors and trace are `engine`'s (`perfpanel.go`), and `internal/platform/perfhud` reads the process' CPU and memory for every backend:
 
-- `FPS` counts frames shown over their span (`(n - 1) / (last - first)` while frames keep arriving, extending to `now` only after two refreshes pass without a frame so steady rates do not flicker downward late in a refresh and idle apps still drop); `max` is what the main thread could keep up with, capped at the display's rate.
-- `TICK` is the gaps between refreshes and the 95th-percentile gap between shown frames.
+- `FPS` counts dirty frames over their span (`(n - 1) / (last - first)` while frames keep arriving, extending to `now` only after two refreshes pass without a frame so steady rates do not flicker downward late in a refresh and idle apps still drop); `max` is what the main thread could keep up with, capped at the display's rate.
+- `TICK` is the gaps between refreshes and the 95th-percentile gap between dirty frames.
 - `MAIN` is main-thread time per frame, its 95th percentile, and `drop`, the share of frames that took longer than one refresh.
 - `APP` and `CORE` are the app's and the core's time per commit, commits per second and mount items per commit.
 - `HOP` is how long batches waited between the threads, and how busy the engine goroutine was. The web has one thread and applies a batch as the engine hands it over, so its wait reads about 0.
 - `CPU` is percent of one core, `GPU` this process' share (macOS only), `MEM` its physical footprint (Apple), working set (Windows) or resident set (Linux); on the web, all three stay `-`, since its backend does not sample them.
 - On Android, `TEXT` reports the mean and 95th percentile of the last 120 native text request round trips, including queue time.
 - The trace is the last 120 frames' main-thread cost against one refresh (the line): green within half of it, amber within it, red over.
+
+On iPad, `ENGINE` is the live `FPS` reading and `over` is the share of measured frames over budget. Above the trace, `SCROLL ≈` estimates native scroll updates per second during the latest drag and its deceleration. Each display link interval counts once if that view's offset changed, excluding mount corrections. `LINK` counts all callbacks over the same elapsed time, including stationary intervals. Both rates use whole intervals covering the last second or the shorter gesture. `MAX GAP` keeps the longest callback interval of the gesture, even over 100 ms. The three readings stay as `LAST` at rest. Inactivity and disconnection reset the clock.
 
 While a monitor measures, the frame clock runs on every refresh, so an idle app still reports the display's tick rate. Its `FPS` reads low when the app is idle; that is not slowness. Measure release builds: a debug build's text and layout costs are not the app's.
 

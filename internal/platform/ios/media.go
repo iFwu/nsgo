@@ -257,7 +257,17 @@ func surfaceTick(self objc.ID, _ objc.SEL, _ objc.ID) {
 func (s *surface) tick() {
 	defer s.reportGeometry()
 	if s.perf != nil {
-		s.perf.Vsync(time.Now(), time.Duration(apple.MsgFloat64(s.link, selDuration)*float64(time.Second)))
+		at := time.Now()
+		s.perf.Vsync(at, time.Duration(apple.MsgFloat64(s.link, selDuration)*float64(time.Second)))
+		if m := s.scrollMeter(); m != nil {
+			// A touch can stop a glide without starting another drag.
+			if m.gliding {
+				if v := s.viewOf(m.view); v == nil || !objc.Send[bool](v.native, sel("isDecelerating")) {
+					m.end(m.view)
+				}
+			}
+			m.tick(at)
+		}
 		defer s.measuring(s.animatorWantsFrames() || len(s.motions) > 0 || len(s.transitions) > 0 || len(s.ghosts) > 0 || s.frameWanted.Load())()
 	}
 	now := s.clock()

@@ -350,3 +350,5 @@ adb shell am start -n dev.example.hello/dev.oneo.nsgo.NsgoActivity --ez nsgo-fps
 On the web, put them in the query: `?nsgo-fps&nsgo-lang=de`.
 
 Pass `nsgo.PerformanceMonitor()` to `nsgo.Run` to show the performance monitor from Go code on targets that support `--nsgo-fps`, such as sandboxed iOS apps that cannot pass launch flags to themselves.
+
+On iPad, `SCROLL ≈` estimates how often the dragged or gliding view moves. `LINK` measures display link callbacks per second and `MAX GAP` is the longest interval between them during that gesture. These readings stay as `LAST` when scrolling stops. `ENGINE` keeps showing live engine activity. None measures frames presented by the display.
