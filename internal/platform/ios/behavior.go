@@ -670,7 +670,7 @@ func scrollDidEndDrag(self objc.ID, _ objc.SEL, _ objc.ID, decelerate bool) {
 
 func scrollDidEndGlide(self objc.ID, _ objc.SEL, _ objc.ID) {
 	if v := scrollView(self); v != nil {
-		if m := v.surface.scrollMeter(); m != nil && m.gliding {
+		if m := v.surface.scrollMeter(); m != nil && m.decelerating && m.native.view == v.id {
 			m.end(v.id)
 		}
 		v.scrollEvent(driver.EventMomentumEnd)
@@ -682,6 +682,9 @@ func scrollDidEndGlide(self objc.ID, _ objc.SEL, _ objc.ID) {
 // coming to rest, or the glide of a handed-off nested drag.
 func scrollDidEndAnimation(self objc.ID, _ objc.SEL, _ objc.ID) {
 	if v := scrollView(self); v != nil {
+		if m := v.surface.scrollMeter(); m != nil {
+			m.endHand(0, v.id)
+		}
 		if v.surface.takeHandoffGlide(v.id) {
 			v.scrollEvent(driver.EventMomentumEnd)
 		}

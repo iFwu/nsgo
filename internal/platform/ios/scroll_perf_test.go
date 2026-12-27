@@ -148,3 +148,128 @@ func TestScrollMeterResume(t *testing.T) {
 	m.lifted(1, false)
 	checkScroll(t, &m, 0, 0.5, 2000, "LAST")
 }
+
+func TestScrollMeterHorizontalHandoff(t *testing.T) {
+	var m scrollMeter
+	start := time.Now()
+	m.tick(start)
+	inner, outer := driver.Points(390), driver.Points(100)
+	m.begin(1, driver.Point{X: inner})
+	h := driver.NewScrollHandoff(inner, outer)
+	step := func(i int, by driver.Points) {
+		inner += by
+		m.offset(1, driver.Point{X: inner}, false)
+		if move, ok := h.Moved(inner, by, by, driver.NewScrollRange(0, 400), outer, driver.NewScrollRange(0, 800)); ok {
+			if move.OuterBegan {
+				m.join(1, 2, driver.Point{X: outer})
+			}
+			inner, outer = move.Inner, move.Outer
+			m.offset(1, driver.Point{X: inner}, false)
+			m.offset(2, driver.Point{X: outer}, false)
+		}
+		m.tick(start.Add(time.Second * time.Duration(i) / 60))
+	}
+	for i := 1; i <= 60; i++ {
+		step(i, 5)
+	}
+	if inner != 400 || outer != 390 {
+		t.Fatalf("after crossing: %v, %v", inner, outer)
+	}
+	checkScroll(t, &m, 60, 60, 16.7, "LIVE")
+	for i := 61; i <= 120; i++ {
+		step(i, -5)
+	}
+	if inner != 390 || outer != 100 {
+		t.Fatalf("after reversing: %v, %v", inner, outer)
+	}
+	checkScroll(t, &m, 60, 60, 16.7, "LIVE")
+	m.endHand(1, 2)
+	m.lifted(1, true)
+	m.offset(1, driver.Point{X: 385}, false)
+	m.offset(2, driver.Point{X: 400}, false)
+	m.tick(start.Add(2*time.Second + time.Second/60))
+	checkScroll(t, &m, 60, 60, 16.7, "LIVE")
+	m.end(1)
+	checkScroll(t, &m, 60, 60, 16.7, "LAST")
+}
+
+func TestScrollMeterHandoffGlide(t *testing.T) {
+	var m scrollMeter
+	start := time.Now()
+	m.tick(start)
+	m.begin(1, driver.Point{})
+	m.offset(1, driver.Point{X: 10}, false)
+	m.tick(start.Add(200 * time.Millisecond))
+	m.join(1, 2, driver.Point{X: 100})
+	m.offset(1, driver.Point{X: 12}, false)
+	m.offset(2, driver.Point{X: 103}, false)
+	m.tick(start.Add(220 * time.Millisecond))
+	m.lifted(1, false)
+	m.animateHand(1, 2)
+	m.offset(2, driver.Point{X: 113}, true)
+	m.offset(2, driver.Point{X: 115}, false)
+	m.offset(2, driver.Point{X: 113}, false)
+	m.offset(1, driver.Point{X: 13}, false)
+	m.tick(start.Add(240 * time.Millisecond))
+	checkScroll(t, &m, 8.3, 12.5, 200, "LIVE")
+	m.offset(2, driver.Point{X: 116}, false)
+	m.endHand(0, 2)
+	m.tick(start.Add(260 * time.Millisecond))
+	m.tick(start.Add(time.Minute))
+	checkScroll(t, &m, 11.5, 15.4, 200, "LAST")
+}
+
+func TestScrollMeterScrollTarget(t *testing.T) {
+	var m scrollMeter
+	start := time.Now()
+	m.tick(start)
+	m.beginTarget(1, 2, driver.Point{})
+	m.offset(2, driver.Point{Y: 10}, false)
+	m.tick(start.Add(20 * time.Millisecond))
+	checkScroll(t, &m, 50, 50, 20, "LIVE")
+	y, speed := 10.0, 300.0
+	for i := 2; i <= 20; i++ {
+		next, velocity, step, done := handGlideStep(y, speed, 0.02, 0, 50)
+		if !step {
+			t.Fatal("expected a glide step")
+		}
+		m.offset(2, driver.Point{Y: driver.Points(next)}, false)
+		if done {
+			m.endHand(1, 2)
+		}
+		m.tick(start.Add(time.Duration(i) * 20 * time.Millisecond))
+		if done {
+			m.tick(start.Add(time.Minute))
+			checkScroll(t, &m, 50, 50, 20, "LAST")
+			return
+		}
+		checkScroll(t, &m, 50, 50, 20, "LIVE")
+		y, speed = next, velocity
+	}
+	t.Fatal("glide never reached the edge")
+}
+
+func TestScrollMeterScrollTargetInterruption(t *testing.T) {
+	var m scrollMeter
+	start := time.Now()
+	m.tick(start)
+	m.beginTarget(1, 2, driver.Point{})
+	m.beginTarget(3, 2, driver.Point{})
+	m.endHand(1, 2)
+	m.endHand(0, 2)
+	m.offset(2, driver.Point{Y: -1}, false)
+	m.tick(start.Add(20 * time.Millisecond))
+	checkScroll(t, &m, 50, 50, 20, "LIVE")
+	m.animateHand(3, 2)
+	m.endHand(3, 2)
+	m.offset(2, driver.Point{}, false)
+	m.tick(start.Add(40 * time.Millisecond))
+	checkScroll(t, &m, 50, 50, 20, "LIVE")
+	m.endHand(0, 2)
+	checkScroll(t, &m, 50, 50, 20, "LAST")
+	m.beginTarget(1, 2, driver.Point{})
+	m.begin(2, driver.Point{})
+	m.endHand(1, 2)
+	m.tick(start.Add(60 * time.Millisecond))
+	checkScroll(t, &m, 0, 50, 20, "LIVE")
+}

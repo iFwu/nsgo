@@ -261,9 +261,9 @@ func (s *surface) tick() {
 		s.perf.Vsync(at, time.Duration(apple.MsgFloat64(s.link, selDuration)*float64(time.Second)))
 		if m := s.scrollMeter(); m != nil {
 			// A touch can stop a glide without starting another drag.
-			if m.gliding {
-				if v := s.viewOf(m.view); v == nil || !objc.Send[bool](v.native, sel("isDecelerating")) {
-					m.end(m.view)
+			if m.decelerating {
+				if v := s.viewOf(m.native.view); v == nil || !objc.Send[bool](v.native, sel("isDecelerating")) {
+					m.end(m.native.view)
 				}
 			}
 			m.tick(at)
