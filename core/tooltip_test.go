@@ -122,6 +122,89 @@ func TestMovingContentIntoAndOutOfTooltipUpdatesItsAccessibility(t *testing.T) {
 	}
 }
 
+func TestDeferredTooltipSettles(t *testing.T) {
+	for _, kind := range []string{"attachment", "group"} {
+		t.Run(kind, func(t *testing.T) {
+			// Use the engine's default commit path. CheckCommits runs an extra full pass.
+			root := NewRoot(RootOptions{})
+			defer root.Dispose()
+			tree := NewTree(root, ApproxTextEngine{})
+			tree.Resize(Size{Width: 400, Height: 300}, Geometry{})
+			var scroll, button Ref
+			tree.Mount(func(*Scope) Node {
+				trigger := View{Ref: &button, Label: "Save", Role: RoleButton, Tooltip: Text{Content: "Save file"},
+					Style: Style{Width: Pt(40), Height: Pt(30)}}
+				var row Node = Text{Spans: []Span{{Attachment: trigger}}}
+				if kind == "group" {
+					row = View{Accessible: true, Children: []Node{trigger}}
+				}
+				return Scroll{Ref: &scroll, Style: Style{FlexGrow: 1}, Children: []Node{
+					View{Style: Style{Height: Pt(1200), FlexShrink: NoShrink}}, row,
+				}}
+			})
+			tree.Commit()
+			tree.Dispatch(driver.Event{Kind: driver.EventScroll, ID: scroll.n.id, Point: Point{Y: 40}})
+			if b := tree.Commit(); b != nil || tree.Changed() || button.n.created {
+				t.Fatalf("offscreen scroll: empty %v, pending %v, created %v", b == nil, tree.Changed(), button.n.created)
+			}
+		})
+	}
+}
+
+func TestDeferredAttachmentTooltip(t *testing.T) {
+	var label, hint *Signal[string]
+	var pressed int
+	h := newHost(t, Size{Width: 400, Height: 300}, func(cx *Scope) Node {
+		label, hint = NewSignal(cx, "Save"), NewSignal(cx, "Save file")
+		button := View{TestID: "button", Role: RoleButton, LabelFunc: label.Get,
+			Tooltip: Text{ContentFunc: hint.Get}, OnPress: func(PressEvent) { pressed++ },
+			Style: Style{Width: Pt(40), Height: Pt(30)}}
+		return Scroll{TestID: "scroll", Style: Style{FlexGrow: 1}, Children: []Node{
+			View{Style: Style{Height: Pt(1200), FlexShrink: NoShrink}},
+			View{TestID: "group", Accessible: true, Children: []Node{
+				Text{Spans: []Span{{Attachment: button}}},
+			}},
+			View{Style: Style{Height: Pt(300), FlexShrink: NoShrink}},
+		}}
+	})
+	h.commit()
+	scroll, button := h.find("scroll"), h.find("button")
+	hint.Set("Write changes")
+	h.commit()
+
+	b := scrollTo(t, h, scroll.id, 1100)
+	if p, ok := sentPropsIn(b, button); !ok || p.Label != "Save" || p.Description != "Write changes" {
+		t.Fatalf("first display: label %q, description %q", p.Label, p.Description)
+	}
+	group := h.find("group")
+	if p, ok := sentPropsIn(b, group); !ok || p.Label != "Save" {
+		t.Fatalf("group label = %q", p.Label)
+	}
+	label.Set("Write changes")
+	h.commit()
+	if button.sent.props.Description != "" || group.sent.props.Label != "Write changes" {
+		t.Fatalf("matching hint: description %q, group label %q", button.sent.props.Description, group.sent.props.Label)
+	}
+
+	scrollTo(t, h, scroll.id, 0)
+	label.Set("")
+	hint.Set("Export")
+	h.tree.Remount()
+	h.commit()
+	if button.created {
+		t.Fatal("remount created the offscreen button")
+	}
+	h.tree.Dispatch(driver.Event{Kind: driver.EventScroll, ID: scroll.id, Count: scroll.scroll.Issued(), Point: Point{Y: 1100}})
+	if p, ok := sentPropsIn(h.commit(), button); !ok || p.Label != "Export" || p.Description != "" {
+		t.Fatalf("on return: label %q, description %q", p.Label, p.Description)
+	}
+	at := h.tree.surfaceBounds(button).Origin
+	h.tree.PressAt(driver.Event{Page: Point{X: at.X + 5, Y: at.Y + 5}})
+	if pressed != 1 {
+		t.Fatalf("pressed %d times", pressed)
+	}
+}
+
 // A closed tooltip's hidden overlay stays mounted for its description, so it must not count as an anchored overlay that a scroll moves: otherwise every scroll lays out the whole tree and places every hidden bubble.
 func TestHiddenTooltipDoesNotFollowScrolls(t *testing.T) {
 	h := newHost(t, Size{Width: 300, Height: 300}, func(*Scope) Node {

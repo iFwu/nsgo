@@ -576,15 +576,13 @@ func (t *Tree) updateTooltipDescriptions() {
 				plain := len(newTargets) == 1 && tip.cachedPlain
 				for _, n := range newTargets {
 					wasEmpty := n.tooltipDescription == ""
-					changed := text != n.tooltipDescription || plain != n.tooltipNames
-					if changed {
+					if text != n.tooltipDescription || plain != n.tooltipNames {
 						n.ownExtra().tooltipDescription, n.ownExtra().tooltipNames = text, plain
 						if wasEmpty {
 							t.described = append(t.described, n)
 						}
 						t.touch(n)
-					}
-					if changed || n.dirty {
+					} else if n.created && n.dirty {
 						if p := n.sentProps(); p.Description != n.sent.props.Description || p.Label != n.sent.props.Label {
 							t.touch(n)
 						}
@@ -662,13 +660,12 @@ func (t *Tree) updateTooltipDescriptions() {
 	clear(t.described)
 	t.described = t.described[:0]
 	for n, text := range next {
-		changed := text != n.tooltipDescription || names[n] != n.tooltipNames
-		if changed {
+		if text != n.tooltipDescription || names[n] != n.tooltipNames {
 			n.ownExtra().tooltipDescription, n.ownExtra().tooltipNames = text, names[n]
 			t.touch(n)
-		}
-		// The tooltip can stay unchanged while the trigger's visible name changes to or from the same words.
-		if changed || n.dirty || t.fullRound {
+		} else if n.created && (n.dirty || t.fullRound) {
+			// The trigger's name can change to or from the same words.
+			// Deferred views send the current name and description on creation.
 			if p := n.sentProps(); p.Description != n.sent.props.Description || p.Label != n.sent.props.Label {
 				t.touch(n)
 			}
