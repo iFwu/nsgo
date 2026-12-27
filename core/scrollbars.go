@@ -1,6 +1,10 @@
 package core
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/nsgo-dev/nsgo/internal/driver"
+)
 
 // Bars of the app's in scroll views (NSH's core/scrollbars.rs): a
 // ScrollbarMaker draws a scroll view's bar in place of the platform's
@@ -16,6 +20,18 @@ type ScrollbarMaker interface {
 	// Scrollbar is the bar of target, or nil to keep the platform's
 	// indicator.
 	Scrollbar(cx *Scope, target *Ref, horizontal bool) Node
+}
+
+// ScrollbarHoverEvents is the core's part of base.Scrollbar: the input
+// a scrollable track takes while waiting for hover to reveal it.
+func (e *Env) ScrollbarHoverEvents() PointerEvents {
+	if e.OS() == OSIOS {
+		return driver.PointerEventsHoverOnly
+	}
+	if e.Desktop() {
+		return PointerEventsAuto
+	}
+	return PointerEventsNone
 }
 
 // SetScrollbars is the core's part of base.SetScrollbarTheme, which apps

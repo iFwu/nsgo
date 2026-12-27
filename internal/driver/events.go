@@ -741,6 +741,9 @@ const (
 	// PointerEventsOn is auto in a style, where 0 is unset: it stops a
 	// none the view inherits. The core sends it as PointerEventsAuto.
 	PointerEventsOn
+	// PointerEventsHoverOnly lets a hidden track receive UIKit hover
+	// events even at zero opacity. Presses still reach the view below.
+	PointerEventsHoverOnly
 )
 
 // Reach reports what a point p, in the coordinates of a view's parent's
@@ -753,7 +756,7 @@ func Reach(frame Bounds, props *ViewProps, area Bounds, p Point) (self, children
 	if props != nil {
 		pe, slop = props.PointerEvents, props.HitSlop
 	}
-	if pe == PointerEventsNone {
+	if pe == PointerEventsNone || pe == PointerEventsHoverOnly {
 		return false, false
 	}
 	in := frame.Contains(p)

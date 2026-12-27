@@ -380,3 +380,44 @@ func TestViewPanInertiaFollowsInputNotIdiom(t *testing.T) {
 		t.Fatalf("touch pan on desktop did not project glide: start=%v after=%v (expected glide past +80)", x0, xAfterTouch)
 	}
 }
+
+func TestCameraDragAndScrollOnTablet(t *testing.T) {
+	var s State
+	app := nsgotest.Start(t, func(*core.Scope) core.Node {
+		return View{TestID: "plane", State: &s, Style: core.Style{Width: core.Pt(400), Height: core.Pt(400)},
+			Content: core.View{Style: core.Style{Width: core.Pt(400), Height: core.Pt(400)}}}
+	}, nsgotest.Size(400, 400), nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomTablet}))
+	app.Settle()
+	app.Pinch("id:plane", 1, 2)
+	for _, kind := range []core.PointerKind{core.PointerMouse, core.PointerPen, core.PointerTouch} {
+		x, _, _ := s.Camera()
+		f := app.TouchWith("id:plane-pointer", core.Point{X: 100, Y: 100}, core.PointerState{Pointer: kind})
+		f.Move(core.Point{X: 120, Y: 100})
+		f.Move(core.Point{X: 140, Y: 100})
+		f.Lift()
+		end, _, _ := s.Camera()
+		if kind == core.PointerTouch && end <= x+40 || kind != core.PointerTouch && !near(end, x+40) {
+			t.Fatalf("pointer %v moved by %v after a 40 point drag", kind, end-x)
+		}
+		app.Settle()
+	}
+	x, _, _ := s.Camera()
+	app.TouchpadScroll("id:plane", core.Point{X: 300}, core.Point{X: 40})
+	if end, _, _ := s.Camera(); end <= x+40 {
+		t.Fatal("two-finger scroll lost its momentum")
+	}
+	app.Settle()
+
+	// Release Command just before lifting the fingers after zooming.
+	at := core.Point{X: 140, Y: 110}
+	before := s.ToContent(at)
+	zoom := s.Zoom()
+	app.Post(func() {
+		s.v.wheel(core.WheelEvent{Phase: core.GestureBegan, Touchpad: true, Position: at, Delta: core.Point{Y: 24}, Modifiers: core.Modifiers{Platform: true}})
+		s.v.wheel(core.WheelEvent{Phase: core.GestureEnded, Touchpad: true, Velocity: core.Point{Y: 500}})
+	})
+	app.Settle()
+	if p := s.ToView(before); s.Zoom() <= zoom || !near(float64(p.Y), float64(at.Y)) {
+		t.Fatalf("zoom moved its anchor from %v to %v", at, p)
+	}
+}

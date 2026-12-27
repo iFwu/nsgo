@@ -34,3 +34,12 @@ func panGatePhase(state int, active bool) (phase driver.GesturePhase, nextActive
 		return 0, active, false
 	}
 }
+
+// UIKit can report a click as a direct touch in compatibility mode.
+// Keep the device from button down through release, when the mask clears.
+func panPointer(device driver.PointerKind, buttons uint) driver.PointerKind {
+	if buttons&1 != 0 && (device == driver.PointerTouch || device == driver.PointerTouchpad) {
+		return driver.PointerMouse
+	}
+	return device
+}

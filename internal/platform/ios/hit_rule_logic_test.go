@@ -23,6 +23,7 @@ func TestHitTestNeedsRule(t *testing.T) {
 		{"pointer-events none", driver.PointerEventsNone, none, driver.Bounds{}, false, false, false, driver.SelectableOff, true},
 		{"pointer-events box-none", driver.PointerEventsBoxNone, none, driver.Bounds{}, false, false, false, driver.SelectableOff, true},
 		{"pointer-events box-only", driver.PointerEventsBoxOnly, none, driver.Bounds{}, false, false, false, driver.SelectableOff, true},
+		{"hover only", driver.PointerEventsHoverOnly, none, driver.Bounds{}, false, false, false, driver.SelectableOff, true},
 		{"hit slop", driver.PointerEventsAuto, driver.Edges{Top: 8}, driver.Bounds{}, false, false, false, driver.SelectableOff, true},
 		{"overflow", driver.PointerEventsAuto, none, driver.Bounds{Size: driver.Size{Width: 20, Height: 20}}, false, false, false, driver.SelectableOff, true},
 		{"transformed children", driver.PointerEventsAuto, none, driver.Bounds{}, true, false, false, driver.SelectableOff, true},

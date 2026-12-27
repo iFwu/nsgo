@@ -213,6 +213,7 @@ type view struct {
 	panning  *core.Signal[bool]
 	shown    *core.Signal[bool]
 	pinch    float64
+	wheelPan bool
 	pressed  bool
 	width    float64
 	height   float64
@@ -438,9 +439,18 @@ func (v *view) measured(b core.Bounds) {
 // sideways wheel, which pans across.
 func (v *view) wheel(e core.WheelEvent) bool {
 	modified := e.Modifiers.Control || e.Modifiers.Platform
+	if e.Phase == core.GestureEnded || e.Phase == core.GestureCancelled {
+		if e.Phase == core.GestureEnded && v.wheelPan {
+			v.glide(float64(e.Velocity.X), float64(e.Velocity.Y))
+		}
+		v.wheelPan = false
+		return true
+	}
+	// The modifier may be up by the time the fingers lift.
+	if e.Touchpad && (e.Phase == core.GestureBegan || e.Delta != (core.Point{})) {
+		v.wheelPan = !modified
+	}
 	switch {
-	case e.Phase == core.GestureEnded || e.Phase == core.GestureCancelled:
-		v.glide(float64(e.Velocity.X), float64(e.Velocity.Y))
 	case e.Touchpad && !modified:
 		v.pan(float64(e.Delta.X), float64(e.Delta.Y))
 	case !e.Touchpad && !modified && e.Delta.Y == 0:

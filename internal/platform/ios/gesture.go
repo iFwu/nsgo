@@ -422,7 +422,7 @@ func panned(self objc.ID, _ objc.SEL, r objc.ID) {
 	g.report(phase, velocity)
 }
 
-func gateBegan(self objc.ID, _ objc.SEL, touches, _ objc.ID) {
+func gateBegan(self objc.ID, _ objc.SEL, touches, event objc.ID) {
 	g := gates[self]
 	if g == nil || g.finger != 0 {
 		return
@@ -430,6 +430,9 @@ func gateBegan(self objc.ID, _ objc.SEL, touches, _ objc.ID) {
 	touch := touches.Send(selAnyObject)
 	g.finger = touch.Send(sel("retain"))
 	g.pointer = touchPointerKind(objc.Send[int](touch, selType))
+	if !onTV() {
+		g.pointer = panPointer(g.pointer, objc.Send[uint](event, sel("buttonMask")))
+	}
 	g.start = objc.Send[apple.CGPoint](touch, selLocationInView, objc.ID(0))
 	g.at, g.local, g.page, g.screen, g.velocity = driver.Point{}, driver.Point{}, driver.Point{}, driver.Point{}, driver.Point{}
 	g.active = false
@@ -549,7 +552,7 @@ func transformed(self, r objc.ID, kind driver.EventKind, value objc.SEL) {
 	if kind == driver.EventPinch {
 		at := objc.Send[apple.CGPoint](r, selLocationInView, self)
 		touches := objc.Send[uint](r, sel("numberOfTouches"))
-		v.pinchAt = pinchLocation(touches, driver.Point{X: driver.Points(at.X), Y: driver.Points(at.Y)}, v.pinchAt)
+		v.pinchAt = pinchLocation(phase, touches, driver.Point{X: driver.Points(at.X), Y: driver.Points(at.Y)}, v.pinchAt)
 		ev.Point = v.pinchAt
 	}
 	v.report(ev)
