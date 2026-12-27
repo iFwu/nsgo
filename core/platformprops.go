@@ -12,6 +12,10 @@ type IOSViewProps struct {
 	BackdropMaterial BackdropMaterial
 	// Menu is the core's part of base.MenuButton, which apps use: the items of the system's menu a tap on the view opens, a UIMenu from a button that covers the view and takes its taps, listed top to bottom in their order wherever the menu opens. Read tracked, so the menu follows what it reads; none takes the menu away. Other platforms ignore it.
 	Menu func() []MenuItem
+	// PointerSelection is the core's part of base/richeditor.View. A primary
+	// pointer press goes straight to OnPressDown and the touch responder
+	// for selection, before a scroll view can delay it or take its drag.
+	PointerSelection bool
 }
 
 // AndroidViewProps are a View's props only Android has.

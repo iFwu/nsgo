@@ -86,6 +86,8 @@ Text follows the user's text size unless `NoFontScaling` is set; `MaxFontSizeMul
 
 On iOS, iPadOS and macOS, `SelectionActions` adds the app's own items, each a `Name` and a `Label`, to the system's selection menu: after Copy and Select All in the edit menu, and at the end of the secondary-click menu. `OnSelectionAction` receives the chosen item's `Name`; the selection it acts on is the one `OnTextSelection` last reported. `SelectionActionsFunc` changes the items with the app's state, and `nsgotest`'s `App.SelectionAction` chooses one in a test. Other targets show no such menu, so offer the same actions there another way, such as an `Overlay` beside the selection.
 
+On iPad, drag with a mouse or trackpad in a selectable view or rich editor to select text. Triple-click to select a paragraph, Shift-click to extend the selection or hold a drag near the edge to scroll. A finger still selects with a long press and moves the ends with handles.
+
 A double click or a long press selects a word. On macOS and iOS words come from the system's dictionary, which splits Chinese and Japanese into words; elsewhere they follow Unicode's word boundaries. `cx.WordRange` and `cx.NextWord` give the same words for an app's own text handling, in UTF-16 offsets.
 
 `cx.MeasureText` measures a string in a font.

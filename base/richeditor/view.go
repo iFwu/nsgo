@@ -1943,16 +1943,45 @@ func (v *rv) contentBox() core.Node {
 			OnRelease:   func(core.ResponderEvent) { v.dragEnd() },
 			OnTerminate: func(core.ResponderEvent) { v.dragEnd() }}
 	} else {
-		box.OnPressDown = func(core.PressEvent) { v.touchDown() }
-		box.OnPressUp = func(core.PressEvent) { v.touchUp() }
-		box.OnPress = func(e core.PressEvent) { v.tap(e.Position, e.PagePosition, e.Modifiers, e.Clicks) }
-		box.OnLongPress = func(e core.PressEvent) { v.longPress(e.Position, e.PagePosition) }
+		box.IOS.PointerSelection = true
+		box.OnPressDown = v.touchDown
+		box.OnPressUp = v.touchUp
+		box.OnPress = func(e core.PressEvent) {
+			if e.Pointer != core.PointerMouse {
+				v.tap(e.Position, e.PagePosition, e.Modifiers, e.Clicks)
+			}
+		}
+		box.OnLongPress = func(e core.PressEvent) {
+			if e.Pointer != core.PointerMouse {
+				v.longPress(e.Position, e.PagePosition)
+			}
+		}
+		end := func(core.ResponderEvent) {
+			if v.touch.pointer {
+				v.touch.pointer = false
+				v.dragEnd()
+			} else {
+				v.endSweep()
+			}
+		}
 		box.Responder = &core.Responder{
-			Claims:      []core.TouchClaim{{OnMove: true, Ask: func(e core.ResponderEvent) bool { return v.sweepArmed(e.PagePosition) }}},
-			OnGrant:     func(e core.ResponderEvent) { v.beginSweep(); v.sweepTo(e.PagePosition) },
-			OnMove:      func(e core.ResponderEvent) { v.sweepTo(e.PagePosition) },
-			OnRelease:   func(core.ResponderEvent) { v.endSweep() },
-			OnTerminate: func(core.ResponderEvent) { v.endSweep() },
+			Claims: []core.TouchClaim{{OnMove: true, Ask: func(e core.ResponderEvent) bool {
+				return v.touch.pointer && v.press.unit != 0 || v.sweepArmed(e.PagePosition)
+			}}},
+			OnGrant: func(e core.ResponderEvent) {
+				if !v.touch.pointer {
+					v.beginSweep()
+					v.sweepTo(e.PagePosition)
+				}
+			},
+			OnMove: func(e core.ResponderEvent) {
+				if v.touch.pointer {
+					v.dragMove(e.Position)
+				} else {
+					v.sweepTo(e.PagePosition)
+				}
+			},
+			OnRelease: end, OnTerminate: end,
 		}
 	}
 	box.Children = []core.Node{v.selectionLayer(), v.kidViews(v.root), v.placeholder(), v.caret(), v.gapCursor(), v.dropCursor(), v.tableControls(), v.handles(), v.blockHandle()}

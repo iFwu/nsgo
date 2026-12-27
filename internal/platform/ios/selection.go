@@ -32,6 +32,7 @@ type selection struct {
 	texts   []*view
 	frames  []driver.Bounds // the texts' content boxes in the area
 	model   driver.SelectionModel
+	pointer bool
 	applied apple.SelectionSync[*view, *apple.Layout]
 	menu    objc.ID // the area's UIEditMenuInteraction, iOS 16 on
 	shown   bool    // the menu shows, as its delegate hears
@@ -201,7 +202,7 @@ func (s *selection) caret(h driver.SelectionHandle) (x, top, height float64, ok 
 func (s *selection) placeHandles() {
 	for h := range s.handles {
 		x, top, height, ok := s.caret(driver.SelectionHandle(h))
-		if !ok || s.model.IsEmpty() {
+		if s.pointer || !ok || s.model.IsEmpty() {
 			if s.handles[h] != 0 {
 				s.handles[h].Send(sel("removeFromSuperview"))
 				s.handles[h] = 0
@@ -337,6 +338,7 @@ var (
 )
 
 func registerSelection() {
+	registerPointerSelection()
 	var protocols []*objc.Protocol
 	for _, name := range []string{"UIGestureRecognizerDelegate", "UIEditMenuInteractionDelegate"} {
 		if p := objc.GetProtocol(name); p != nil {
@@ -437,6 +439,7 @@ func selectShouldBegin(_ objc.ID, _ objc.SEL, r objc.ID) bool {
 // takes it away after; a selectable text outside one selects on its own
 // (textinput.go).
 func (v *view) setSelectable() {
+	v.setPointerSelection()
 	want := v.area
 	switch {
 	case want && v.longPress == 0:
@@ -476,6 +479,9 @@ func outermost(v *view) *view {
 // inside the area takes, or a view's own long press; a long press on a
 // button or a link selects, as NSH's does.
 func selectReceives(_ objc.ID, _ objc.SEL, r, touch objc.ID) bool {
+	if touchPointerKind(objc.Send[int](touch, selType)) == driver.PointerMouse {
+		return false
+	}
 	stop := r.Send(selView)
 	if onHandle(stop) {
 		return true // a handle's drag
@@ -515,6 +521,7 @@ func selectLongPress(_ objc.ID, _ objc.SEL, r objc.ID) {
 		}
 		sl := s.selecting
 		sl.list()
+		sl.pointer = false
 		sl.model.SelectWordAt(sl, sl.point(r))
 		sl.show()
 	case stateChanged:
