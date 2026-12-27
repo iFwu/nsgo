@@ -126,6 +126,9 @@ func (s *surface) clearDragHandoff(v *view) {
 		s.handoffGlide = 0
 	}
 	if h := s.dragHandoff; h != nil && (h.inner == v.id || h.outer == v.id) {
+		if meter := s.scrollMeter(); meter != nil {
+			meter.endHand(h.inner, h.outer)
+		}
 		if inner := s.viewOf(h.inner); inner != nil && inner.native != 0 {
 			h.restoreBounces(inner.native)
 		}
@@ -187,6 +190,9 @@ func scrollPanned(self objc.ID, _ objc.SEL, pan objc.ID) {
 		if !ok {
 			return
 		}
+		if meter := s.scrollMeter(); meter != nil && m.OuterBegan {
+			meter.join(v.id, outer.id, driver.Point{X: driver.Points(outAt.X), Y: driver.Points(outAt.Y)})
+		}
 		if h.handoff.HoldsOuter() {
 			if !h.hasBounces {
 				h.savedBounces = objc.Send[bool](v.native, sel("bounces"))
@@ -232,10 +238,16 @@ func scrollPanned(self objc.ID, _ objc.SEL, pan objc.ID) {
 	)
 	outer.scrollEvent(driver.EventScrollDragEnd)
 	if math.Abs(float64(target)-at.X) > 0.5 {
+		if meter := s.scrollMeter(); meter != nil {
+			meter.animateHand(v.id, outer.id)
+		}
 		s.handoffGlide = outer.id
 		outer.native.Send(sel("setContentOffset:animated:"), apple.CGPoint{X: float64(target), Y: at.Y}, true)
 		outer.scrollEvent(driver.EventMomentumStart)
 	} else {
+		if meter := s.scrollMeter(); meter != nil {
+			meter.endHand(v.id, outer.id)
+		}
 		outer.scrollEvent(driver.EventScrollEnd)
 	}
 }

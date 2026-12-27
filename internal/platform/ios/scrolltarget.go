@@ -54,7 +54,7 @@ func (v *view) setScrollTarget(target driver.NodeID) {
 		r.Send(selRelease)
 		v.hand = &handScroll{pan: r}
 	case target == 0 && v.hand != nil:
-		v.hand.stopGlide(false)
+		v.stopHandGlide(false)
 		v.native.Send(sel("removeGestureRecognizer:"), v.hand.pan)
 		v.hand = nil
 	}
@@ -88,7 +88,7 @@ func handScrolled(self objc.ID, _ objc.SEL, r objc.ID) {
 	switch objc.Send[int](r, selState) {
 	case stateBegan:
 		t := v.scrollTarget()
-		h.stopGlide(t != nil && h.target == t)
+		v.stopHandGlide(t != nil && h.target == t)
 		if t == nil {
 			return
 		}
@@ -101,6 +101,9 @@ func handScrolled(self objc.ID, _ objc.SEL, r objc.ID) {
 		}
 		h.from = at.Y
 		h.run(v)
+		if m := v.surface.scrollMeter(); m != nil {
+			m.beginTarget(v.id, t.id, driver.Point{X: driver.Points(at.X), Y: driver.Points(at.Y)})
+		}
 		t.scrollEvent(driver.EventScrollDragStart)
 	case stateChanged:
 		if t := h.live(); t != nil {
@@ -122,12 +125,15 @@ func handScrolled(self objc.ID, _ objc.SEL, r objc.ID) {
 			at.Y = min(max(at.Y, start.Y), end.Y)
 			h.stopLink()
 			h.target = nil
+			if m := v.surface.scrollMeter(); m != nil {
+				m.animateHand(v.id, t.id)
+			}
 			t.native.Send(sel("setContentOffset:animated:"), at, true)
 			return
 		}
 		speed := -objc.Send[apple.CGPoint](r, selVelocity, v.surface.native).Y
 		if math.Abs(speed) < 20 {
-			h.stopLink()
+			v.stopHandGlide(false)
 			h.target = nil
 			t.scrollEvent(driver.EventScrollEnd)
 			return
@@ -152,12 +158,12 @@ func handGlided(self objc.ID, _ objc.SEL, link objc.ID) {
 	}
 	t := h.live()
 	if t == nil {
-		h.stopGlide(false)
+		v.stopHandGlide(false)
 		return
 	}
 	if objc.Send[bool](t.native, sel("isTracking")) {
 		// Caught by the finger: the scroll view's own drag goes on from here.
-		h.stopGlide(true)
+		v.stopHandGlide(true)
 		return
 	}
 	now := objc.Send[float64](link, sel("targetTimestamp"))
@@ -175,7 +181,7 @@ func handGlided(self objc.ID, _ objc.SEL, link objc.ID) {
 	h.speed = nextSpeed
 	h.place(nextY)
 	if done {
-		h.stopGlide(false)
+		v.stopHandGlide(false)
 	}
 }
 
@@ -207,10 +213,14 @@ func (h *handScroll) stopLink() {
 	}
 }
 
-// stopGlide ends a drag or glide. When caught is true (a new drag took over),
+// stopHandGlide ends a drag or glide. When caught is true (a new drag took over),
 // only EventMomentumEnd is emitted, matching UIKit's scroll-end contract.
-func (h *handScroll) stopGlide(caught bool) {
+func (v *view) stopHandGlide(caught bool) {
+	h := v.hand
 	h.stopLink()
+	if m := v.surface.scrollMeter(); m != nil && h.target != nil {
+		m.endHand(v.id, h.target.id)
+	}
 	if !h.glides {
 		return
 	}
