@@ -84,18 +84,49 @@ func TestSoftwareReturnCompositionKeepsItsCandidates(t *testing.T) {
 func TestSoftwareReturnAfterUnmark(t *testing.T) {
 	app, e := startReturnControl(t, false, core.KeyAlways)
 	app.Compose("id:return", "pin")
+	type state struct {
+		mode, text, marked, known             string
+		focused, responder, composing, ending bool
+		bound, submits, blurs                 int32
+	}
+	read := func() state {
+		in := returnInput()
+		marked, _ := in.markedText()
+		return state{
+			mode: apple.GoString(in.field.Send(sel("textInputMode")).Send(sel("primaryLanguage"))),
+			text: in.text(), marked: marked, known: in.fs.Known(),
+			focused: in.focused, responder: objc.Send[bool](in.field, sel("isFirstResponder")),
+			composing: in.fs.Composing(), ending: in.fs.ending,
+			bound: e.bound.Load(), submits: e.submits.Load(), blurs: e.blurs.Load(),
+		}
+	}
+	// Keep the unmark and delegate call in the same keyboard action.
+	var before, unmarked, delegated, settled, next state
 	onMainSync(func() {
 		f := returnInput().field
+		before = read()
 		f.Send(sel("unmarkText"))
+		unmarked = read()
 		f.Send(sel("delegate")).Send(sel("textFieldShouldReturn:"), f)
+		delegated = read()
 	})
 	app.Settle()
-	if e.bound.Load() != 0 || e.submits.Load() != 0 || e.blurs.Load() != 0 {
-		t.Fatal("the Return that unmarked text also triggered a command")
+	onMainSync(func() { settled = read() })
+	t.Logf("before unmark %#v", before)
+	t.Logf("after unmark %#v", unmarked)
+	t.Logf("after delegate %#v", delegated)
+	t.Logf("settled %#v", settled)
+	if before.marked != "pin" || unmarked.marked != "" {
+		t.Fatalf("unmark changed marked text from %q to %q, want pin to empty", before.marked, unmarked.marked)
+	}
+	if settled.bound != 0 || settled.submits != 0 || settled.blurs != 0 {
+		t.Fatalf("confirming Return got bound=%d submits=%d blurs=%d, want 0,0,0", settled.bound, settled.submits, settled.blurs)
 	}
 	app.Key("enter")
-	if e.bound.Load() != 1 || e.submits.Load() != 0 || e.blurs.Load() != 0 {
-		t.Fatal("the next Return did not reach just the binding")
+	onMainSync(func() { next = read() })
+	t.Logf("independent Return %#v", next)
+	if next.bound != 1 || next.submits != 0 || next.blurs != 0 {
+		t.Fatalf("independent Return got bound=%d submits=%d blurs=%d, want 1,0,0", next.bound, next.submits, next.blurs)
 	}
 }
 
