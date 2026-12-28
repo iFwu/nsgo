@@ -8,6 +8,30 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/driver"
 )
 
+func TestReturnBelongsToMarkedText(t *testing.T) {
+	for _, os := range []core.OS{core.OSIOS, core.OSMacOS} {
+		t.Run(string(os), func(t *testing.T) {
+			var keys, submits int
+			a := Start(t, func(cx *core.Scope) core.Node {
+				cx.OnKeyWith("enter", core.KeyOptions{When: core.KeyAlways}, func() { keys++ })
+				return core.Input{TestID: "field", OnSubmit: func(string) { submits++ }}
+			}, Environment(core.Environment{OS: os}))
+			a.Type("field", "draft")
+			a.Compose("field", "ni")
+			a.Key("enter")
+			a.Submit("field")
+			if keys != 0 || submits != 0 || !a.Find("field").Focused {
+				t.Fatalf("during composition: keys=%d submits=%d focused=%v", keys, submits, a.Find("field").Focused)
+			}
+			a.Commit("field", "你")
+			a.Key("enter")
+			if keys != 1 || submits != 0 {
+				t.Fatalf("independent Return: keys=%d submits=%d", keys, submits)
+			}
+		})
+	}
+}
+
 // A focused input passes Tab and the function keys to the views around it
 // that hear keys, nearest first, and keeps the keys it edits with.
 func TestInputPassesTabAndFunctionKeysToTheViewsAroundIt(t *testing.T) {

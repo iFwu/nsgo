@@ -62,6 +62,7 @@ An app started with a function, `nsgo.Run(func(app *core.Scope) {...})`, is test
 ## Steps
 
 - **Press and type**: `Press`, `DoublePress`, `LongPress`, `Type`, `Clear`, `Key("mod+a")`, `DragCaret`.
+- In headless tests, `Compose` starts or updates marked text. Return belongs to the input method until `Commit` supplies the candidate or `Compose` with empty text ends the composition. Press Return again to test submission.
 - **Pointer**: `Hover`, `RightClick`, `RightClickAt`, `Drag`, `DragTo`, `LongPressDrag`, `Touch`, `TouchWith` (a pen with its pressure and tilt), `Pan`, `SwipeAction`, `Pinch`, `Wheel`, `Scroll`, `Fling`, `ScrollIntoView`.
 - **Focus**: `Focus`, then `Key("Return")`. A closed modal gives the focus back to what had it.
 - **Menus and alerts**: `ChooseMenu`, `ChoosePopup`; under an iOS `Environment`, `Press` on a `base.MenuButton` opens its menu (`View.Menu`) as `app.PopupMenu` for `ChoosePopup`; `Alerts()` lists alerts, `Answer` picks an action and `AnswerInput` types into an alert's field first, which an environment of Windows, Linux or a watch does not show. An unanswered alert gets its cancel action.

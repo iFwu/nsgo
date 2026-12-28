@@ -24,8 +24,9 @@ import (
 // editor's marked text) until the composition ends.
 
 type input struct {
-	fs    field.State
+	fs    inputState
 	field objc.ID // the UITextField or UITextView
+	undo  objc.ID // the document's undo manager, if it owns history
 	label objc.ID // a text view's placeholder
 	// lift is how far a text view's lines, and its placeholder's, are drawn above where UIKit puts them: UIKit sets a line's extra height above its glyphs, where core.Text centers the font in the line.
 	lift       float64
@@ -144,7 +145,7 @@ func registerInput() {
 		}
 		in.hardwareReturn = true
 		defer func() { in.hardwareReturn = false }()
-		if _, composing := in.markedText(); composing {
+		if in.imeReturn() {
 			apple.Super(self, cmd, presses, event)
 			return
 		}
@@ -154,11 +155,18 @@ func registerInput() {
 	returnEnd := objc.MethodDef{Cmd: sel("pressesEnded:withEvent:"), Fn: pressesEnded}
 	returnCancel := objc.MethodDef{Cmd: sel("pressesCancelled:withEvent:"), Fn: pressesEnded}
 	editorKeys := objc.MethodDef{Cmd: sel("keyCommands"), Fn: editorKeyCommands}
-	floating := floatingCursorMethods()
+	unmark := objc.MethodDef{Cmd: sel("unmarkText"), Fn: func(self objc.ID, cmd objc.SEL) {
+		apple.Super(self, cmd)
+		// Unmarking need not move the selection or change the text.
+		if in := inputOf(self); in != nil && in.fs.Composing() {
+			in.changed()
+		}
+	}}
 	textCmdAction := objc.MethodDef{Cmd: sel("nsgoTextCommand:"), Fn: invokeEditorTextCommand}
-	classField = register("NsgoField", apple.Class("UITextField"), nil,
-		slices.Concat([]objc.MethodDef{caretRect, deleteBackward, editorPress, returnEnd, returnCancel, editorKeys, textCmdAction}, pasteMethods(), editorAccess(), documentAccess(), floating))
-	classTextView = register("NsgoTextView", apple.Class("UITextView"), nil, append(slices.Concat(pasteMethods(), editorAccess(), documentAccess(), floating), caretRect, deleteBackward, editorPress, returnEnd, returnCancel, editorKeys, textCmdAction,
+	common := slices.Concat([]objc.MethodDef{caretRect, deleteBackward, editorPress, returnEnd, returnCancel, editorKeys, textCmdAction, unmark},
+		pasteMethods(), editorAccess(), documentAccess(), floatingCursorMethods(), documentUndoMethods())
+	classField = register("NsgoField", apple.Class("UITextField"), nil, common)
+	classTextView = register("NsgoTextView", apple.Class("UITextView"), nil, append(common,
 		objc.MethodDef{Cmd: sel("nsgoInsertLineBreak:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
 			if in := inputOf(self); in != nil {
 				in.lineBreak = true
@@ -335,7 +343,8 @@ func inputAt(native objc.ID) *input { return inputOf(native) }
 
 func (v *view) newInput() {
 	v.native = objc.ID(classInput).Send(selNew)
-	v.input = &input{fs: field.State{ID: v.id, Dispatch: v.surface.engine.Dispatch}}
+	v.input = &input{}
+	v.input.fs.ID, v.input.fs.Dispatch = v.id, v.surface.engine.Dispatch
 	v.setEditor(false)
 }
 
@@ -349,6 +358,7 @@ func (v *view) setEditor(multiline bool) {
 		text = in.text()
 		in.field.Send(selRemoveFromSuperview)
 		delete(views, in.field)
+		in.dropUndo()
 		if in.label != 0 {
 			in.label.Send(selRemoveFromSuperview)
 			in.label = 0
@@ -570,19 +580,11 @@ func (in *input) changed() {
 	if in.applying {
 		return
 	}
-	marked, selRange, composing := in.markedState()
-	if composing {
-		in.compose(true, marked, selRange)
-	}
-	in.fs.Edited(in.text())
-	if !composing {
-		in.compose(false, "", nil)
-	}
-	in.selectionMoved()
+	in.observe(in.text())
 }
 
-func (in *input) compose(composing bool, marked string, selRange *driver.TextRange) {
-	if value, apply := in.fs.Compose(composing, marked, selRange, nil, in.text()); apply {
+func (in *input) finishComposition() {
+	if value, apply := in.fs.finish(in.text()); apply {
 		in.replaceText(value)
 	}
 }
@@ -594,11 +596,33 @@ func (in *input) selectionMoved() {
 		return
 	}
 	// UIKit moves the caret of an edit (textFieldDidChangeSelection:, textViewDidChangeSelection:) before it reports the edit's text (EditingChanged, textViewDidChange:). Reported in that order, the selection would be in text the engine does not know yet, and an editor that maps it onto its document, as the rich editor's sink does, would place it in the wrong text. The edit goes first: changed reports the selection after it.
-	if in.text() != in.fs.Known() {
+	text := in.text()
+	if text != in.fs.Known() {
 		return
 	}
-	marked, selRange, composing := in.markedState()
-	in.compose(composing, marked, selRange)
+	in.observe(text)
+}
+
+func (in *input) observe(text string) {
+	marked, selRange, _ := in.markedState()
+	if in.fs.observe(text, marked, selRange) {
+		f := in.field
+		apple.OnMain(func() {
+			if inputOf(f) == in && in.field == f && in.fs.ending {
+				in.finishComposition()
+				in.reportSelection()
+			}
+		})
+	}
+	if !in.fs.ending {
+		in.reportSelection()
+	}
+}
+
+func (in *input) reportSelection() {
+	if !in.focused {
+		return
+	}
 	if r, ok := in.selection(); ok && in.fs.Events.Has(driver.EventSelectionChange) {
 		in.fs.Selected(r)
 	}
@@ -618,7 +642,9 @@ func (in *input) focusChanged(focused bool) {
 		v.surface.keepFocusedClear()
 	} else {
 		in.closeEditMenu()
-		in.compose(false, "", nil)
+		if in.fs.Composing() {
+			in.finishComposition()
+		}
 		v.dispatch(driver.EventBlur)
 	}
 	v.surface.refreshKeyCommands()
@@ -640,12 +666,14 @@ func (in *input) takeSoftwareReturn() bool {
 	return ok
 }
 
+func (in *input) imeReturn() bool {
+	_, marked := in.markedText()
+	return in.fs.imeReturn(marked, in.finishComposition)
+}
+
 // returnPressed is UITextFieldDelegate's Return action. A Return that commits marked text belongs to the input method, before shortcuts too.
 func (in *input) returnPressed() {
-	if in.fs.Config.Readonly {
-		return
-	}
-	if _, composing := in.markedText(); composing {
+	if in.fs.Config.Readonly || in.imeReturn() {
 		return
 	}
 	if in.takeSoftwareReturn() {
@@ -667,7 +695,10 @@ func (in *input) shouldChange(r apple.NSRange, repl string) bool {
 		return false
 	}
 	if in.multiline && repl == "\n" && !in.lineBreak {
-		if _, composing := in.markedText(); !composing {
+		if in.fs.ending {
+			return false
+		}
+		if !in.imeReturn() {
 			if in.takeSoftwareReturn() {
 				return false
 			}
@@ -725,15 +756,18 @@ func (in *input) setSelection(r driver.TextRange) {
 
 // commitComposition is ItemCommitComposition, and what an insert does first: the marked text stays as text (UITextInput's unmarkText), which the engine already knows, and the composition's end applies a value the app set during it.
 func (in *input) commitComposition() {
-	if in == nil || in.field == 0 || in.field.Send(sel("markedTextRange")) == 0 {
+	if in == nil || in.field == 0 {
 		return
 	}
-	in.applying = true
-	in.field.Send(sel("unmarkText"))
-	in.applying = false
-	in.updatePlaceholder()
-	in.fs.Edited(in.text())
-	in.compose(false, "", nil)
+	if in.field.Send(sel("markedTextRange")) != 0 {
+		in.applying = true
+		in.field.Send(sel("unmarkText"))
+		in.applying = false
+		in.updatePlaceholder()
+	} else if !in.fs.Composing() {
+		return
+	}
+	in.finishComposition()
 }
 
 // insertText is ItemInsertText: replaces the current selection (or inserts at
@@ -1000,6 +1034,9 @@ func (v *view) configure(c *driver.InputConfig) {
 		}
 	}
 	in.fs.Config = *c
+	if !c.ReportHistory {
+		in.dropUndo()
+	}
 	in.configured = true
 	f := in.field
 	font := apple.Font(c.Style.Font)

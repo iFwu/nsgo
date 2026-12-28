@@ -405,6 +405,87 @@ func TestIMECompositionOverSelections(t *testing.T) {
 	})
 }
 
+func TestIMESelectionDocumentHistory(t *testing.T) {
+	for _, commit := range []string{"拼", ""} {
+		t.Run("commit="+commit, func(t *testing.T) {
+			s := session(t, "")
+			app := nsgotest.Start(t, view(s, func(v *richeditor.View) { v.AutoFocus = true }),
+				nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomTablet}))
+			const field = "role:textbox"
+			app.Type(field, "左😀原稿右")
+			app.Post(func() {
+				st := s.State()
+				s.Dispatch(st.Tr().SetSelection(richeditor.TextSelectionAt(st.Doc, 6, 4)))
+			})
+			app.Settle()
+			app.Compose(field, "pin")
+			if commit == "" {
+				app.Compose(field, "")
+			} else {
+				app.Commit(field, commit)
+			}
+			app.Settle()
+			check := func(text string, anchor, head, undo, redo int) {
+				t.Helper()
+				st := s.State()
+				if s.Text() != text || st.Selection.Anchor() != anchor || st.Selection.Head() != head ||
+					richeditor.UndoDepth(st) != undo || richeditor.RedoDepth(st) != redo {
+					t.Fatalf("got %q at %d:%d with history %d/%d, want %q at %d:%d with history %d/%d",
+						s.Text(), st.Selection.Anchor(), st.Selection.Head(), richeditor.UndoDepth(st), richeditor.RedoDepth(st),
+						text, anchor, head, undo, redo)
+				}
+			}
+			action := func(a core.EditAction) {
+				app.Report(nsgotest.Event{Kind: nsgotest.EventEditAction, ID: app.Find(field).ID, Count: uint32(a)})
+			}
+			at := 4 + core.UTF16Len(commit)
+			check("左😀"+commit+"右", at, at, 2, 0)
+			action(core.EditUndo)
+			check("左😀原稿右", 6, 4, 1, 1)
+			action(core.EditUndo)
+			check("", 1, 1, 0, 2)
+			action(core.EditRedo)
+			check("左😀原稿右", 6, 4, 1, 1)
+			action(core.EditRedo)
+			check("左😀"+commit+"右", at, at, 2, 0)
+		})
+	}
+}
+
+func TestDocumentHistoryFollowsTheFocusedSession(t *testing.T) {
+	a, b := session(t, ""), session(t, "")
+	var current *core.Signal[*richeditor.Session]
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		current = core.NewSignal(cx, a)
+		return core.Dynamic(func(*core.Scope) core.Node {
+			return richeditor.View{Editor: current.Get(), Label: "Editor", AutoFocus: true}
+		})
+	}, nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomTablet}))
+	const field = "role:textbox"
+	action := func(act core.EditAction) {
+		app.Report(nsgotest.Event{Kind: nsgotest.EventEditAction, ID: app.Find(field).ID, Count: uint32(act)})
+	}
+	app.Type(field, "first")
+	app.Key("meta+z")
+	if a.Text() != "" {
+		t.Fatal("the keyboard did not undo the first edit")
+	}
+	app.Post(func() { current.Set(b) })
+	app.Settle()
+	action(core.EditRedo)
+	app.Type(field, "second")
+	action(core.EditUndo)
+	if a.Text() != "" || b.Text() != "" {
+		t.Fatalf("after Undo in the second session: %q and %q", a.Text(), b.Text())
+	}
+	app.Post(func() { current.Set(a) })
+	app.Settle()
+	action(core.EditRedo)
+	if a.Text() != "first" || b.Text() != "" || app.Find(field).Text != "first" {
+		t.Fatalf("after Redo in the first session: %q and %q", a.Text(), b.Text())
+	}
+}
+
 func TestHiddenSinkClipsOverflow(t *testing.T) {
 	s := session(t, "qzxvbnm\n\nhello world\n")
 	app := nsgotest.Start(t, view(s, func(v *richeditor.View) {

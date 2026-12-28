@@ -2999,6 +2999,7 @@ func (s *surface) delete(v *view, kept bool) {
 	delete(views, v.native)
 	if v.input != nil {
 		delete(views, v.input.field)
+		v.input.dropUndo()
 	}
 	v.native.Send(selRelease)
 	s.views[v.id] = nil
@@ -3256,6 +3257,11 @@ func pressesBegan(self objc.ID, cmd objc.SEL, presses, event objc.ID) {
 				name = remoteArrowName(objc.Send[int](press, sel("type")))
 			}
 			if name != "" {
+				if name == "enter" && app.composing() {
+					app.keyMatcher.Reset()
+					consumed = true
+					return
+				}
 				app.keyLayout.Saw(name)
 				id, consumed = app.keyMatcher.Match(app.keyLayout.ShortcutNames(name, code, apple.Modifiers(flags), true),
 					focus, false, time.Now())
@@ -3525,11 +3531,11 @@ func (s *surface) editing() bool {
 	return false
 }
 
-// composing reports whether a focused text input has active IME marked text.
+// composing includes the action in which UIKit unmarks the text.
 func (s *surface) composing() bool {
 	for _, v := range s.views {
 		if v != nil && v.input != nil && v.input.focused {
-			if _, ok := v.input.markedText(); ok {
+			if _, ok := v.input.markedText(); ok || v.input.fs.ending {
 				return true
 			}
 		}

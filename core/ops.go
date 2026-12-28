@@ -693,6 +693,10 @@ func (t *Tree) setInput(n *node, v Input) {
 	if v.CompositionBox != nil {
 		in.config.CompositionBox = v.CompositionBox()
 	}
+	if v.HistoryActions != nil && n.owner.Env().OS() == OSIOS {
+		in.config.ReportHistory = true
+		in.config.HistoryActions = v.HistoryActions()
+	}
 	t.refreshBar(n)
 	in.valueFn = nil
 	if v.Value != nil {

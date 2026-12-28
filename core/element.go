@@ -665,7 +665,12 @@ type Input struct {
 	// is reported; PasteBehavior PasteReport keeps the text out. Images
 	// and files are never inserted, nor the text naming pasted files.
 	OnPaste func(PasteEvent)
-	// OnEditAction receives Cut, Copy or Select All chosen from the edit menu Ref.OpenEditMenu opened on the input; Paste runs OnPaste.
+	// HistoryActions lets a custom editor own the input's undo history on iOS.
+	// It returns the available EditUndo and EditRedo bits, reported through
+	// OnEditAction. A nil function keeps the native history. Returning zero
+	// means the editor has no step in either direction.
+	HistoryActions func() EditAction
+	// OnEditAction receives Undo and Redo for HistoryActions and Cut, Copy or Select All chosen from the edit menu Ref.OpenEditMenu opened on the input. Paste runs OnPaste.
 	OnEditAction func(EditAction)
 	// OnContextMenu, set, replaces the platform's context menu on the field: a secondary click, Control-click, the menu key or Shift+F10, and the touch edit menu a long press or a tap on the selection opens on iOS and Android, report here instead, while selecting a word and its handles stay the platform's. Ref.EditActions then says which of Ref's edit actions the field can take, for the app's menu to offer. Unset, the field keeps the platform's menu, unless ProvideInputContextMenu gives it one.
 	OnContextMenu func(ContextMenuEvent)

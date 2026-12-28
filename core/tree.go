@@ -3668,6 +3668,10 @@ func (t *Tree) mountInput(cx *Scope, parent *node, v Input) {
 	bindInputConfig(t, cx, n, v.KeyboardTypeFunc, &in.config.KeyboardType)
 	bindInputConfig(t, cx, n, v.ReturnKeyTypeFunc, &in.config.ReturnKey)
 	bindInputConfig(t, cx, n, v.SubmitBehaviorFunc, &in.config.SubmitBehavior)
+	if v.HistoryActions != nil && cx.Env().OS() == OSIOS {
+		in.config.ReportHistory = true
+		bindInputConfig(t, cx, n, v.HistoryActions, &in.config.HistoryActions)
+	}
 	if v.SelectedRange != nil {
 		// After the value, which the commit sends before its commands.
 		cx.renderEffect(func() {
@@ -4328,9 +4332,12 @@ func (t *Tree) Dispatch(ev driver.Event) {
 		}
 	case driver.EventEditAction:
 		if in := n.input; in != nil && in.editAction != nil {
+			act := EditAction(ev.Count)
+			if (act == EditUndo || act == EditRedo) && in.config.DocumentHistory()&act == 0 {
+				return
+			}
 			t.activated = n.owner
 			fn := in.editAction
-			act := EditAction(ev.Count)
 			t.within(n.owner, func() { fn(act) })
 		}
 	case driver.EventTextCommand:

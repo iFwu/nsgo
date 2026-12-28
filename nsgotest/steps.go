@@ -936,6 +936,9 @@ func (a *App) key(v *View, c rune) {
 
 // returnKey is Return in field v, as its SubmitBehavior resolves.
 func (a *App) returnKey(v *View) {
+	if v.Composing != "" {
+		return
+	}
 	if v.searchScreenID != 0 {
 		a.dispatch(driver.Event{Kind: driver.EventScreenSearch, ID: v.searchScreenID, Index: driver.ScreenSearchSubmit, Text: v.Text})
 		return
@@ -1076,8 +1079,9 @@ func (a *App) moveSelection(v *View, r driver.TextRange) {
 // Compose has an input method compose text in the field selector names;
 // "" ends the composition, after the Type of what it commits, or Commit
 // commits it. While it lasts the field holds the values the app sets, as
-// platforms do. Under nsgo test -target it goes through the platform's
-// text input client, as an input method's does.
+// platforms do. Headless, Return belongs to the input method while it
+// composes. Use Commit to supply the candidate. Under nsgo test -target
+// it goes through the platform's text input client, as an input method's does.
 func (a *App) Compose(selector, text string) {
 	a.t.Helper()
 	if a.target != nil {
@@ -1356,6 +1360,12 @@ func (a *App) press(key, code string) {
 	}
 	if modifierKey(name) && !repeat {
 		a.modifierMove()
+	}
+	if keyName == "enter" {
+		if v := a.focusedView(); v != nil && v.Composing != "" {
+			a.keyMatcher.Reset()
+			return
+		}
 	}
 	if id, consumed := a.keyMatcher.Match(names, a.focusKeyUse(), repeat, a.Clock.Now()); consumed {
 		if id != 0 {

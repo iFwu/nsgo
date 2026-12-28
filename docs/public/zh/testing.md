@@ -60,6 +60,7 @@ func TestMain(m *testing.M) {
 ## 步骤
 
 - **按下与输入**：`Press`、`DoublePress`、`LongPress`、`Type`、`Clear`、`Key("mod+a")`。
+- 在 headless 测试中，用 `Compose` 开始或更新组字。组字时回车交给输入法。用 `Commit` 上屏候选词或给 `Compose` 传入空文本结束组字，再按回车测试提交。
 - **指针**：`Hover`、`RightClick`、`Drag`、`DragTo`、`Touch`、`TouchWith`（带压力和倾斜的笔）、`Pan`、`Pinch`、`Wheel`、`Scroll`、`ScrollIntoView`。
 - **焦点**：`Focus`，然后 `Key("Return")`。
 - **菜单与提醒框**：`ChooseMenu`、`ChoosePopup`；在 iOS 的 `Environment` 下，`Press` 一个 `base.MenuButton` 会把它的菜单（`View.Menu`）作为 `app.PopupMenu` 打开，供 `ChoosePopup` 选择；`Alerts()` 列出提醒框，`Answer` 选择操作，`AnswerInput` 先往提醒框的文本框里输入；Windows、Linux 或手表的环境不显示文本框。未回答的提醒框会得到它的取消操作。

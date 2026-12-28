@@ -81,6 +81,24 @@ func TestSoftwareReturnCompositionKeepsItsCandidates(t *testing.T) {
 	}
 }
 
+func TestSoftwareReturnAfterUnmark(t *testing.T) {
+	app, e := startReturnControl(t, false, core.KeyAlways)
+	app.Compose("id:return", "pin")
+	onMainSync(func() {
+		f := returnInput().field
+		f.Send(sel("unmarkText"))
+		f.Send(sel("delegate")).Send(sel("textFieldShouldReturn:"), f)
+	})
+	app.Settle()
+	if e.bound.Load() != 0 || e.submits.Load() != 0 || e.blurs.Load() != 0 {
+		t.Fatal("the Return that unmarked text also triggered a command")
+	}
+	app.Key("enter")
+	if e.bound.Load() != 1 || e.submits.Load() != 0 || e.blurs.Load() != 0 {
+		t.Fatal("the next Return did not reach just the binding")
+	}
+}
+
 func TestSoftwareReturnTextViewKeepsCompositionAndProgrammaticEdits(t *testing.T) {
 	app, e := startReturnControl(t, true, core.KeyAlways)
 	app.Compose("id:return", "拼")

@@ -141,6 +141,9 @@ func (s *surface) keyCommandID(command objc.ID) uint32 {
 		return 0
 	}
 	name, flags := commandParts(s.keys[i].Key)
+	if name == "enter" && s.composing() {
+		return 0
+	}
 	if winner, _ := driver.FindKey(s.keys, apple.KeyNames(name, flags), s.focusKeyUse(), false); winner != id {
 		return 0
 	}

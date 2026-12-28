@@ -118,7 +118,8 @@ func TestSuggestListRoles(t *testing.T) {
 	}
 }
 
-// TestSuggestListLeavesTheFieldItsKeys gives Return to the field with no rows, with only disabled rows, after Escape and while an input method composes.
+// TestSuggestListLeavesTheFieldItsKeys leaves Return to the field or its
+// input method with no rows, only disabled rows, after Escape or while composing.
 func TestSuggestListLeavesTheFieldItsKeys(t *testing.T) {
 	st := startSuggestList(t, suggestDesktop)
 	app := st.app
@@ -142,8 +143,15 @@ func TestSuggestListLeavesTheFieldItsKeys(t *testing.T) {
 		t.Fatal("a composition closed the list")
 	}
 	app.Key("enter")
+	if v := app.Find("id:f"); st.submitted != 2 || !v.Focused || strings.Contains(v.Text, "alice") {
+		t.Fatalf("confirming: %d submits, focused %v, text %q", st.submitted, v.Focused, v.Text)
+	}
+	// The keyboard dropped the mark without notifying the list. The next
+	// Return belongs to the field even though the list still sees a composition.
+	app.Find("id:f").Composing = ""
+	app.Key("enter")
 	if v := app.Find("id:f"); st.submitted != 3 || strings.Contains(v.Text, "alice") {
-		t.Fatalf("composing: %d submits, text %q", st.submitted, v.Text)
+		t.Fatalf("after unmark: %d submits, text %q", st.submitted, v.Text)
 	}
 	app.Compose("id:f", "")
 	app.Type("id:f", " @")
