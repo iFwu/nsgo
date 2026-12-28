@@ -156,6 +156,48 @@ func TestSoftwareReturnTextViewKeepsCompositionAndProgrammaticEdits(t *testing.T
 	}
 }
 
+func TestHardwareReturnConfirmsMarkedText(t *testing.T) {
+	app, e := startReturnControl(t, false, core.KeyAlways)
+	app.Compose("id:return", "pin")
+	var before, after, text string
+	onMainSync(func() {
+		// Stand in for the system input method at the controller's superclass.
+		// A synthetic mark has no keyboard candidate that UIKit could accept.
+		began := sel("pressesBegan:withEvent:")
+		parent := register("NsgoReturnTestResponder", apple.Class("UIResponder"), nil, []objc.MethodDef{
+			{Cmd: began, Fn: func(objc.ID, objc.SEL, objc.ID, objc.ID) {
+				f := returnInput().field
+				f.Send(sel("unmarkText"))
+				f.Send(sel("delegate")).Send(sel("textFieldShouldReturn:"), f)
+			}},
+		})
+		controller := register("NsgoReturnTestController", parent, nil, []objc.MethodDef{{Cmd: began, Fn: pressesBegan}})
+		press := register("NsgoReturnTestPress", apple.Class("NSObject"), nil, []objc.MethodDef{
+			{Cmd: sel("key"), Fn: func(self objc.ID, _ objc.SEL) objc.ID { return self }},
+			{Cmd: sel("keyCode"), Fn: func(objc.ID, objc.SEL) int { return 40 }},
+			{Cmd: sel("modifierFlags"), Fn: func(objc.ID, objc.SEL) uint { return 0 }},
+		})
+		c, p := objc.ID(controller).Send(selNew), objc.ID(press).Send(selNew)
+		defer c.Send(selRelease)
+		defer p.Send(selRelease)
+		before, _ = returnInput().markedText()
+		c.Send(began, objc.ID(apple.Class("NSSet")).Send(sel("setWithObject:"), p), objc.ID(0))
+	})
+	app.Settle()
+	onMainSync(func() {
+		after, _ = returnInput().markedText()
+		text = returnInput().text()
+	})
+	if before != "pin" || after != "" || text != "draftpin" || e.bound.Load() != 0 || e.submits.Load() != 0 || e.blurs.Load() != 0 {
+		t.Fatalf("confirmation marked=%q -> %q text=%q bound=%d submits=%d blurs=%d", before, after, text, e.bound.Load(), e.submits.Load(), e.blurs.Load())
+	}
+	app.KeyDown("enter")
+	app.KeyUp("enter")
+	if e.bound.Load() != 1 || e.submits.Load() != 0 || e.blurs.Load() != 0 {
+		t.Fatalf("next Return bound=%d submits=%d blurs=%d, want 1,0,0", e.bound.Load(), e.submits.Load(), e.blurs.Load())
+	}
+}
+
 func TestHardwareReturnKeepsModifiersAndMatchesOnce(t *testing.T) {
 	app, e := startReturnControl(t, false, core.KeyAlways)
 	app.KeyDown("enter")

@@ -3258,8 +3258,8 @@ func pressesBegan(self objc.ID, cmd objc.SEL, presses, event objc.ID) {
 			}
 			if name != "" {
 				if name == "enter" && app.composing() {
+					// UIKit finishes the composition only if the controller passes Return on.
 					app.keyMatcher.Reset()
-					consumed = true
 					return
 				}
 				app.keyLayout.Saw(name)
