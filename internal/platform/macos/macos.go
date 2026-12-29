@@ -4360,6 +4360,7 @@ func (s *surface) delete(v *view, kept bool) {
 	}
 	delete(views, v.native)
 	if in := v.input; in != nil {
+		in.endFieldUndo()
 		in.stopObservingScroll()
 		in.clearPendingBegan()
 		delete(views, in.field)

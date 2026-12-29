@@ -34,6 +34,7 @@ import (
 // input is an input view's editor and what it tracks.
 type input struct {
 	fs         field.State
+	fieldUndo  objc.ID
 	field      objc.ID // the responder: an NSTextField or an NSTextView
 	host       objc.ID // what is placed: the field, or the text view's scroll view
 	label      objc.ID // a text view's placeholder
@@ -176,7 +177,21 @@ func registerInput() {
 	registerPaste()
 	fieldMethods = append(fieldMethods, contextMenuMethods(inputOf)...)
 	delegate := []*objc.Protocol{objc.GetProtocol("NSTextFieldDelegate")}
-	classField = register("NsgoField", apple.Class("NSTextField"), delegate, fieldMethods)
+	// The custom field editor otherwise records edits in the window's
+	// undo manager, where they survive reuse of its text storage.
+	classField = register("NsgoField", apple.Class("NSTextField"), delegate, append(fieldMethods, objc.MethodDef{
+		Cmd: sel("undoManagerForTextView:"),
+		Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) objc.ID {
+			in := inputOf(self)
+			if in == nil {
+				return 0
+			}
+			if in.fieldUndo == 0 {
+				in.fieldUndo = objc.ID(apple.Class("NSUndoManager")).Send(selNew)
+			}
+			return in.fieldUndo
+		},
+	}))
 	classSecureField = register("NsgoSecureField", apple.Class("NSSecureTextField"), delegate, fieldMethods)
 	classPlaceholderCell = register("NsgoPlaceholderCell", apple.Class("NSTextFieldCell"), nil, []objc.MethodDef{
 		{Cmd: sel("drawInteriorWithFrame:inView:"), Fn: func(self objc.ID, cmd objc.SEL, frame apple.CGRect, view objc.ID) {
@@ -433,6 +448,13 @@ func (in *input) showsIBeam(hit objc.ID) bool {
 // isEditor reports whether n is v's editor, which keeps its presses.
 func (v *view) isEditor(n objc.ID) bool { return v.input != nil && v.input.field == n }
 
+func (in *input) endFieldUndo() {
+	if in.fieldUndo != 0 {
+		in.fieldUndo.Send(selRelease)
+		in.fieldUndo = 0
+	}
+}
+
 // newInput makes an input view's editor.
 func (v *view) newInput() {
 	v.input = &input{fs: field.State{ID: v.id, Dispatch: v.surface.engine.Dispatch}, embedded: v.surface.embedded}
@@ -449,6 +471,7 @@ func (v *view) setEditor(multiline, masked bool) {
 		in.stopObservingScroll()
 		in.clearPendingBegan()
 		in.host.Send(selRemoveFromSuperview)
+		in.endFieldUndo()
 		delete(views, in.field)
 		delete(views, in.host)
 		if in.label != 0 {
@@ -798,6 +821,10 @@ func (in *input) replaceText(text string) {
 	old := in.text()
 	caret, ok := in.selection()
 	in.applying = true
+	if old != text && in.fieldUndo != 0 {
+		in.editor().Send(sel("breakUndoCoalescing"))
+		in.endFieldUndo()
+	}
 	in.setText(text)
 	in.styleLines()
 	if ok {

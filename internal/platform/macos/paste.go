@@ -44,8 +44,13 @@ func registerPaste() {
 			})
 		}},
 		{Cmd: sel("resignFirstResponder"), Fn: func(self objc.ID, cmd objc.SEL) bool {
-			pasteInput(self).commitMarked(self)
-			return apple.SendSuper[bool](self, cmd)
+			in := pasteInput(self)
+			in.commitMarked(self)
+			ok := apple.SendSuper[bool](self, cmd)
+			if ok && in != nil {
+				in.endFieldUndo()
+			}
+			return ok
 		}},
 		{Cmd: sel("setMarkedText:selectedRange:replacementRange:"), Fn: func(self objc.ID, cmd objc.SEL, str objc.ID, selected, replacement apple.NSRange) {
 			handleSetMarkedText(self, cmd, str, selected, replacement, false)
