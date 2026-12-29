@@ -4,6 +4,7 @@ package updates
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -245,5 +246,74 @@ func TestMacUpdatesMatchesTheTeamOrForAdHocAppsTheBundleID(t *testing.T) {
 		if err := MacUpdates(tc.running, tc.next, tc.running.Build); (err == nil) != tc.ok {
 			t.Errorf("%+v over %+v: %v, want ok %v", tc.next, tc.running, err, tc.ok)
 		}
+	}
+}
+
+func TestMacCandidateRequiresSignedTeamAndExactBuild(t *testing.T) {
+	bundle, running := installed(t)
+	app := fixtureApp(t, t.TempDir(), running.BundleID, "3")
+	zip := filepath.Join(t.TempDir(), "candidate")
+	run(t, "ditto", "-c", "-k", "--keepParent", app, zip)
+	run(t, "xattr", "-w", quarantine, "0081;00000000;Hello;", zip)
+	data, err := os.ReadFile(zip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, size := fmt.Sprintf("%x", sha256.Sum256(data)), int64(len(data))
+	want := MacIdentity{BundleID: running.BundleID, Build: "2"}
+	if _, err := StageMacCandidate(t.Context(), zip, bundle, want, size, sum); err == nil {
+		t.Fatal("external update accepted an ad hoc team")
+	}
+	// Exercise the native extraction seam with an ad hoc test identity.
+	if _, err := stageMacUpdate(t.Context(), zip, bundle, running, "1", &want, size, sum); err == nil || !strings.Contains(err.Error(), "identity") {
+		t.Fatalf("another newer build: %v", err)
+	}
+	if got := staging(t, bundle); len(got) != 0 {
+		t.Fatalf("failed stage left %v", got)
+	}
+	want.Build = "3"
+	next, err := stageMacUpdate(t.Context(), zip, bundle, running, "1", &want, size, sum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{zip, next, filepath.Join(next, "Contents", "MacOS", "Hello")} {
+		if n, err := unix.Lgetxattr(file, quarantine, nil); err != nil || n == 0 {
+			t.Fatalf("quarantine lost on %s: %v", file, err)
+		}
+	}
+	removeStaleStaging(filepath.Dir(bundle), bundle)
+	if _, err := os.Stat(next); err != nil {
+		t.Fatalf("lost pending stage: %v", err)
+	}
+}
+
+func TestMacArchivePinsTheExtractedBytes(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "download")
+	data := []byte("signed archive")
+	sum := fmt.Sprintf("%x", sha256.Sum256(data))
+	size := int64(len(data))
+	if err := os.WriteFile(src, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		size int64
+		sum  string
+	}{
+		{size - 1, sum}, {size + 1, sum}, {size, strings.Repeat("a", 64)}, {0, sum}, {size, ""},
+	} {
+		if err := copyMacArchive(t.Context(), src, filepath.Join(t.TempDir(), "update.zip"), tc.size, tc.sum); err == nil {
+			t.Fatalf("accepted %d %q", tc.size, tc.sum)
+		}
+	}
+	dst := filepath.Join(dir, "update.zip")
+	if err := copyMacArchive(t.Context(), src, dst, size, sum); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(dst); err != nil || string(got) != string(data) {
+		t.Fatalf("zip changed: %q, %v", got, err)
 	}
 }

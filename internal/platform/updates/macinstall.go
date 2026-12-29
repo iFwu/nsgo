@@ -4,8 +4,11 @@ package updates
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -77,9 +80,65 @@ func stagingPrefix(bundle string) string { return "." + filepath.Base(bundle) + 
 
 // StageMacUpdate makes the app in pkg, a disk image (.dmg) or a zip of the app (.zip) whose SHA-256 the release manifest pinned, ready to replace bundle, the running app's: it attaches the image read-only, out of Finder's sight, at a mount point of its own, or extracts the zip, copies the app with ditto into a hidden folder beside bundle, on its volume, so that the bundles can later be swapped atomically (SwapMacBundles), detaches the image, and removes the quarantine attribute from the copy, as Sparkle does, so Gatekeeper's App Translocation does not run it from a read-only mount. The copy's code signature must verify, deeply and strictly, and it must be the running app's newer build from the same team (MacUpdates). It returns the staged bundle; anything it staged before an error is removed, as are copies an earlier update staged and never applied.
 func StageMacUpdate(ctx context.Context, pkg, bundle string, running MacIdentity, current string) (staged string, err error) {
-	dir := filepath.Dir(bundle)
-	removeStaleStaging(dir, bundle)
-	stage, err := os.MkdirTemp(dir, stagingPrefix(bundle))
+	removeStaleStaging(filepath.Dir(bundle), bundle)
+	return stageMacUpdate(ctx, pkg, bundle, running, current, nil, 0, "")
+}
+
+// StageMacCandidate binds an independently authenticated zip to the installed
+// team's certificate and the exact signed release, without arming install on quit.
+func StageMacCandidate(ctx context.Context, path, bundle string, want MacIdentity, size int64, sum string) (string, error) {
+	running, err := MacIdentityOf(ctx, bundle)
+	if err != nil {
+		return "", err
+	}
+	if running.TeamID == "" || running.Build == "" || want.TeamID != running.TeamID || want.BundleID != running.BundleID || want.Build == "" {
+		return "", errors.New("updates: missing or mismatched release identity")
+	}
+	if err := MacUpdates(running, want, running.Build); err != nil {
+		return "", err
+	}
+	return stageMacUpdate(ctx, path, bundle, running, running.Build, &want, size, sum)
+}
+
+// Check the private copy ditto will extract. Opening the caller's path
+// again could consume another download. Keep the source's quarantine.
+func copyMacArchive(ctx context.Context, path, dst string, size int64, sum string) error {
+	sum, err := normalizeSHA256Hex(sum)
+	if err != nil {
+		return err
+	}
+	path, err = filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	if st, err := os.Lstat(path); err != nil || !st.Mode().IsRegular() || size <= 0 || st.Size() != size {
+		return errors.New("updates: wrong archive size or file type")
+	}
+	if out, err := exec.CommandContext(ctx, "/usr/bin/ditto", "--qtn", path, dst).CombinedOutput(); err != nil {
+		return fmt.Errorf("updates: copying archive: %w: %s", err, out)
+	}
+	in, err := os.Open(dst)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, in)
+	if err != nil {
+		return err
+	}
+	if n != size || hex.EncodeToString(h.Sum(nil)) != sum {
+		return errors.New("updates: archive does not match the release")
+	}
+	return ctx.Err()
+}
+
+func stageMacUpdate(ctx context.Context, pkg, bundle string, running MacIdentity, current string, want *MacIdentity, size int64, sum string) (staged string, err error) {
+	prefix := stagingPrefix(bundle)
+	if want != nil {
+		prefix += "pending-"
+	}
+	stage, err := os.MkdirTemp(filepath.Dir(bundle), prefix)
 	if err != nil {
 		return "", fmt.Errorf("updates: staging beside %s: %w", bundle, err)
 	}
@@ -89,19 +148,28 @@ func StageMacUpdate(ctx context.Context, pkg, bundle string, running MacIdentity
 		}
 	}()
 	staged = filepath.Join(stage, filepath.Base(bundle))
-	removeQuarantine(pkg)
-	switch strings.ToLower(filepath.Ext(pkg)) {
-	case ".dmg":
-		err = copyFromImage(ctx, pkg, staged)
-	case ".zip":
-		err = copyFromZip(ctx, pkg, stage, staged)
-	default:
-		err = fmt.Errorf("updates: %s is neither a disk image nor a zip", filepath.Base(pkg))
+	if want != nil {
+		archive := filepath.Join(stage, "update.zip")
+		if err := copyMacArchive(ctx, pkg, archive, size, sum); err != nil {
+			return "", err
+		}
+		defer os.Remove(archive)
+		err = copyFromZip(ctx, archive, stage, staged, "--qtn")
+	} else {
+		removeQuarantine(pkg)
+		switch strings.ToLower(filepath.Ext(pkg)) {
+		case ".dmg":
+			err = copyFromImage(ctx, pkg, staged)
+		case ".zip":
+			err = copyFromZip(ctx, pkg, stage, staged, "--noqtn")
+		default:
+			err = fmt.Errorf("updates: %s is neither a disk image nor a zip", filepath.Base(pkg))
+		}
+		if err == nil {
+			err = removeQuarantineAll(staged)
+		}
 	}
 	if err != nil {
-		return "", err
-	}
-	if err := removeQuarantineAll(staged); err != nil {
 		return "", err
 	}
 	args := []string{"--verify", "--deep", "--strict"}
@@ -125,6 +193,9 @@ func StageMacUpdate(ctx context.Context, pkg, bundle string, running MacIdentity
 	}
 	if err := MacUpdates(running, next, current); err != nil {
 		return "", err
+	}
+	if want != nil && next != *want {
+		return "", errors.New("updates: staged identity does not match the release")
 	}
 	return staged, nil
 }
@@ -168,9 +239,9 @@ func copyFromImage(ctx context.Context, pkg, dst string) (err error) {
 }
 
 // copyFromZip extracts the zip at pkg, made with ditto -c -k --keepParent, into stage and moves the one app at its top to dst.
-func copyFromZip(ctx context.Context, pkg, stage, dst string) error {
+func copyFromZip(ctx context.Context, pkg, stage, dst, quarantineFlag string) error {
 	x := filepath.Join(stage, "x")
-	if out, err := exec.CommandContext(ctx, "/usr/bin/ditto", "-x", "-k", "--noqtn", pkg, x).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(ctx, "/usr/bin/ditto", "-x", "-k", quarantineFlag, pkg, x).CombinedOutput(); err != nil {
 		return fmt.Errorf("updates: extracting the zip: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	defer os.RemoveAll(x)
@@ -235,7 +306,9 @@ func removeQuarantineAll(root string) error {
 func removeStaleStaging(dir, bundle string) {
 	matches, _ := filepath.Glob(filepath.Join(dir, globEscape(stagingPrefix(bundle))+"*"))
 	for _, m := range matches {
-		os.RemoveAll(m)
+		if !strings.HasPrefix(filepath.Base(m), stagingPrefix(bundle)+"pending-") {
+			os.RemoveAll(m)
+		}
 	}
 }
 

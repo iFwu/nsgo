@@ -4,6 +4,7 @@ package restart
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -31,6 +32,7 @@ type request struct {
 	relaunch       bool
 	pid            int
 	bundle, staged string
+	old, next      string
 }
 
 // applyWait is how long the helper waits for the app to exit before giving up, leaving the app as it is.
@@ -81,6 +83,11 @@ func parseRequest(r io.Reader) (request, error) {
 	if err := sc.Err(); err != nil {
 		return request{}, err
 	}
+	var old, next string
+	if len(lines) == 6 && lines[4] != "" && lines[5] != "" {
+		old, next = lines[4], lines[5]
+		lines = lines[:4]
+	}
 	if len(lines) != 4 || lines[0] != "quit" && lines[0] != "relaunch" {
 		return request{}, errors.New("a malformed request")
 	}
@@ -88,7 +95,7 @@ func parseRequest(r io.Reader) (request, error) {
 	if err != nil {
 		return request{}, errors.New("a malformed request")
 	}
-	return request{relaunch: lines[0] == "relaunch", pid: pid, bundle: lines[2], staged: lines[3]}, nil
+	return request{relaunch: lines[0] == "relaunch", pid: pid, bundle: lines[2], staged: lines[3], old: old, next: next}, nil
 }
 
 // writeRequest writes req as parseRequest reads it.
@@ -101,6 +108,9 @@ func writeRequest(w io.Writer, req request) error {
 		return errors.New("restart: a bundle path holds a line break")
 	}
 	_, err := fmt.Fprintf(w, "%s\n%d\n%s\n%s\n", mode, req.pid, req.bundle, req.staged)
+	if err == nil && req.next != "" {
+		_, err = fmt.Fprintf(w, "%s\n%s\n", req.old, req.next)
+	}
 	return err
 }
 
@@ -110,29 +120,34 @@ func startHelper(args []string, relaunch bool) (bool, error) {
 	if u == nil {
 		return false, nil
 	}
+	_, err := launchHelper(request{relaunch: relaunch, pid: os.Getpid(), bundle: u.bundle, staged: u.staged}, args)
+	return true, err
+}
+
+func launchHelper(req request, args []string, files ...*os.File) (*exec.Cmd, error) {
 	if executableErr != nil {
-		return true, executableErr
+		return nil, executableErr
 	}
 	r, w, err := os.Pipe()
 	if err != nil {
-		return true, err
+		return nil, err
 	}
 	defer r.Close()
 	// The request is far smaller than a pipe's buffer, so it is written whole before the helper starts.
-	err = writeRequest(w, request{relaunch: relaunch, pid: os.Getpid(), bundle: u.bundle, staged: u.staged})
+	err = writeRequest(w, req)
 	if cerr := w.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
-		return true, err
+		return nil, err
 	}
 	cmd := exec.Command(executable, args...)
 	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		return strings.HasPrefix(kv, "NSGO_UPDATE_")
 	}), applyEnv+"=1")
-	cmd.ExtraFiles = []*os.File{r}
+	cmd.ExtraFiles = append([]*os.File{r}, files...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	return true, cmd.Start()
+	return cmd, cmd.Start()
 }
 
 // applyUpdate is the helper's work: once the app has exited, it checks the staged bundle again (verifyStaged), swaps it into the app's place, removes the old one and, with relaunch, opens the app again, the old one if the swap failed. It returns the process's exit status.
@@ -146,16 +161,29 @@ func applyUpdate(req request) int {
 		fmt.Fprintf(os.Stderr, "nsgo: update helper: %v\n", err)
 		return 2
 	}
+	if req.next != "" {
+		if err := req.acknowledge(); err != nil {
+			fmt.Fprintf(os.Stderr, "nsgo: update helper: %v\n", err)
+			return 2
+		}
+	}
 	if !waitForExit(pid, applyWait) {
 		fmt.Fprintf(os.Stderr, "nsgo: update helper: the app (process %d) did not exit; the update stays staged\n", pid)
 		return 1
 	}
 	// The stage waited, maybe for hours, until the app quit: it is verified again, as it is now, before it replaces the app.
-	err := verifyStaged(bundle, staged)
+	err := req.verify()
 	if err == nil {
-		err = swapBundles(staged, bundle)
+		err = req.swap()
 	}
 	if err == nil {
+		if req.next != "" {
+			if err := req.confirm(os.Args[1:]); err != nil {
+				fmt.Fprintf(os.Stderr, "nsgo: update helper: %v\n", err)
+				return 1
+			}
+			return 0
+		}
 		// The old bundle now lies where the new one was staged.
 		os.RemoveAll(filepath.Dir(staged))
 	} else {
@@ -214,12 +242,24 @@ func verifyStaged(bundle, staged string) error {
 
 // teamOf is the Team ID bundle's code signature names, "" for an ad hoc one.
 func teamOf(bundle string) (string, error) {
-	out, err := exec.Command("/usr/bin/codesign", "--display", "--verbose=2", bundle).CombinedOutput()
+	return signatureField(context.Background(), bundle, "TeamIdentifier=")
+}
+
+func codeHash(ctx context.Context, bundle string) (string, error) {
+	hash, err := signatureField(ctx, bundle, "CDHash=")
+	if err == nil && hash == "" {
+		err = errors.New("restart: missing code directory hash")
+	}
+	return hash, err
+}
+
+func signatureField(ctx context.Context, bundle, field string) (string, error) {
+	out, err := exec.CommandContext(ctx, "/usr/bin/codesign", "--display", "--verbose=3", bundle).CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("reading %s's signature: %w: %s", filepath.Base(bundle), err, strings.TrimSpace(string(out)))
 	}
 	for line := range strings.SplitSeq(string(out), "\n") {
-		if team, ok := strings.CutPrefix(strings.TrimSpace(line), "TeamIdentifier="); ok && team != "not set" {
+		if team, ok := strings.CutPrefix(strings.TrimSpace(line), field); ok && team != "not set" {
 			return team, nil
 		}
 	}
@@ -248,6 +288,23 @@ func waitForExit(pid int, wait time.Duration) bool {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// Contents exchange leaves the outer directory's attributes behind.
+// When either app is quarantined, move that identity with its whole bundle.
+func (req request) swap() error {
+	if req.next != "" {
+		for _, app := range []string{req.staged, req.bundle} {
+			_, err := unix.Lgetxattr(app, "com.apple.quarantine", nil)
+			if err == nil {
+				return platformSwapPath(req.staged, req.bundle)
+			}
+			if !errors.Is(err, unix.ENOATTR) {
+				return err
+			}
+		}
+	}
+	return swapBundles(req.staged, req.bundle)
 }
 
 // swapBundles swaps a's top-level entries (typically Contents) into b in place
