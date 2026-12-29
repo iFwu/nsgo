@@ -1,3 +1,3 @@
 ### Fixed
 
-- Keep rapid typing in a rich editor at the current selection when text or caret updates are still in flight.
+- Keep rapid typing and repeated Backspace at the rich editor’s selection while field updates are in flight.

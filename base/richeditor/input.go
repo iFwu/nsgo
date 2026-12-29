@@ -373,7 +373,11 @@ func (v *rv) flushSink(composed bool, replacement compositionReplacement, before
 	var diff editsink.Edit
 	if stale {
 		diff = nativeDiff(*before, text)
-		if replacement.to == 0 && before.Replacement.End == 0 && diff.Removed != "" && held != v.typed {
+		if !composed && diff.Added == "" && diff.Removed != "" && v.recentRange.Start == v.recentRange.End {
+			if next, ok := v.continuedBackspace(*before, text); ok {
+				diff.Caret = next
+			}
+		} else if replacement.to == 0 && before.Replacement.End == 0 && diff.Removed != "" && held != v.typed {
 			end := utf16Len(held[:len(held)-diff.End])
 			replacement = v.inputReplacement(*before, core.TextRange{Start: end - utf16Len(diff.Removed), End: end})
 		}
@@ -406,7 +410,8 @@ func (v *rv) flushSink(composed bool, replacement compositionReplacement, before
 	if v.dirty || composed || stale {
 		v.syncSink()
 	}
-	if v.dirty && v.typed != text && diff.Added != "" && v.held {
+	deleted := !composed && before != nil && diff.Removed != "" && v.s.State().Doc != doc
+	if v.dirty && v.typed != text && v.held && (diff.Added != "" || deleted) {
 		v.recentText = text
 		v.recentRange = core.TextRange{Start: at - utf16Len(diff.Added), End: at}
 	}
@@ -521,6 +526,29 @@ func nativeDiff(b core.InputSnapshot, text string) editsink.Edit {
 		return editsink.Edit{Start: start, End: len(text) - stop, Removed: b.Text[start:end], Added: text[start:stop], Caret: utf16Len(text[:stop])}
 	}
 	return editsink.Diff(b.Text, text, utf16Len(b.Text))
+}
+
+// A paragraph join can shift the window between consecutive deletions.
+// Check the entire edit at the last native caret before taking the same
+// span at the document caret. Repeated letters can fool a minimal diff.
+func (v *rv) continuedBackspace(b core.InputSnapshot, text string) (int, bool) {
+	at := v.recentRange.End
+	if b.Text != v.recentText || b.Selection != (core.TextRange{Start: at, End: at}) || !v.held || !v.s.Editable() {
+		return 0, false
+	}
+	end := byteAt(b.Text, at)
+	start := end - (len(b.Text) - len(text))
+	if start < 0 || text[:start] != b.Text[:start] || text[start:] != b.Text[end:] {
+		return 0, false
+	}
+	removed := b.Text[start:end]
+	to := byteAt(v.typed, v.sinkSel.Start)
+	from := to - len(removed)
+	if from < 0 || v.typed[from:to] != removed {
+		return 0, false
+	}
+	v.applySinkRemoval(v.typed, editsink.Edit{Start: from, End: len(v.typed) - to, Removed: removed})
+	return at - utf16Len(removed), true
 }
 
 func (v *rv) applySinkRemoval(held string, diff editsink.Edit) {
@@ -744,6 +772,9 @@ func (v *rv) sinkMoved(r core.TextRange) {
 	}
 	before, known := v.sinkRef.InputBefore()
 	if known && before.Text != v.typed {
+		if before.Text == v.recentText && (r.Start != v.recentRange.End || r.End != r.Start) {
+			v.recentText = ""
+		}
 		return
 	}
 	echo := r == v.fieldSel

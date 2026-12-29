@@ -456,8 +456,8 @@ type rv struct {
 	compNotified      bool
 	compCommitted     bool
 	typed             string
-	// The last insertion still addressable in the field while the
-	// editor's larger window is on its way.
+	// The previous native edit's insertion and resulting caret while
+	// a different window is on its way. A deletion leaves an empty range.
 	recentText  string
 	recentRange core.TextRange
 	nativeMove  bool
