@@ -46,7 +46,7 @@ func TestCompositionOverSelection(t *testing.T) {
 			var fs inputState
 			fs.ID, fs.Events = v.ID, v.Events
 			fs.Dispatch = func(e driver.Event) {
-				app.Report(nsgotest.Event{Kind: e.Kind, ID: e.ID, Text: e.Text, Count: e.Count, Finished: e.Finished, Before: e.Before})
+				app.Report(nsgotest.Event{Kind: e.Kind, ID: e.ID, Text: e.Text, Count: e.Count, Finished: e.Finished, Before: (*core.InputSnapshot)(e.Before)})
 			}
 			fs.observe("p", "p", nil)
 			fs.observe("p in", "p in", nil)

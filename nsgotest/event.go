@@ -122,7 +122,7 @@ func (e Event) driverEvent() driver.Event {
 	}
 	var before *driver.InputSnapshot
 	if e.Before != nil {
-		b := *e.Before
+		b := driver.InputSnapshot(*e.Before)
 		b.Replacement = e.CompositionReplacement
 		before = &b
 	}

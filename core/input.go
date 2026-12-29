@@ -97,7 +97,7 @@ const (
 // InputSnapshot is a field's native text and UTF-16 selection before an
 // edit. Replacement is the explicit range taken back at composition start,
 // or zero when the input method did not specify one.
-type InputSnapshot = driver.InputSnapshot
+type InputSnapshot driver.InputSnapshot
 
 // InputBefore returns the native state for the current OnChange,
 // OnSelectionChange or initial OnCompositionChange callback. Editors
@@ -108,7 +108,7 @@ func (r *Ref) InputBefore() (InputSnapshot, bool) {
 	if r.n == nil || r.n.deleted || r.n.input == nil || r.n.input.before == nil {
 		return InputSnapshot{}, false
 	}
-	return *r.n.input.before, true
+	return InputSnapshot(*r.n.input.before), true
 }
 
 func (in *inputNode) withSnapshot(before *driver.InputSnapshot, f func()) {
