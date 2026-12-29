@@ -1361,7 +1361,7 @@ func (a *App) press(key, code string) {
 	if modifierKey(name) && !repeat {
 		a.modifierMove()
 	}
-	if keyName == "enter" {
+	if keyName == "enter" || a.env != nil && (a.env.OS == driver.OSMacOS || a.env.OS == driver.OSIOS) {
 		if v := a.focusedView(); v != nil && v.Composing != "" {
 			a.keyMatcher.Reset()
 			return

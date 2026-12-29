@@ -2365,7 +2365,7 @@ func (w *window) apply(b *driver.MountBatch) {
 				v.field.setValue(it.Value, it.Count)
 			}
 		case driver.ItemSelection:
-			if v.field != nil {
+			if v.field != nil && !v.field.fs.Late(it.Count) {
 				v.field.selectRange(it.Selection)
 			}
 		case driver.ItemInsertText:

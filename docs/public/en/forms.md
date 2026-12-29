@@ -28,12 +28,13 @@ ui.Input{
 - `MaxLength` caps the length.
 - `OnKeyPress` and `OnPaste` hear keys and pastes; with `PasteBehavior: core.PasteReport`, call `Ref.InsertText` to replace the selection or insert at the caret as one edit obeying single-line, `MaxLength`, `Readonly` and `Disabled` rules without firing another paste.
 - `OnContextMenu` replaces the platform's edit menu with your own: on a right-click, Control-click or the menu key, and the touch edit menu on iOS 16 and later and Android (`ContextMenuEvent.Anchor` gives the selected lines' or field's vertical band so a menu opens beside the text rather than over it). Selection stays native. `Ref.EditActions` says which of `Cut`, `Copy`, `Paste`, `SelectAll`, `Undo` and `Redo` the field offered, and `Ref` runs them. A field in a `ContextMenu`'s trigger opens that menu instead.
+- A custom editor can call `Ref.InputBefore()` inside `OnChange`, `OnSelectionChange` or the first `OnCompositionChange` to read the native text and UTF-16 selection before that event. Subscribe to selection changes to track the caret. Check the second result before using the snapshot. Hosts without this report return false.
 - For a custom editor on iOS, set `core.Input.HistoryActions` to return the available `core.EditUndo` and `core.EditRedo` bits from your document. Handle each action in `OnEditAction`. Returning zero keeps both unavailable. Leave the function nil for the field's native history. The rich editor already uses its session's history.
 - `Suggest` with a `ui.SuggestList` offers completions after `@` or another trigger.
 
 ## Sending a draft
 
-On macOS, `OnCompositionChange` reports an explicit nonempty replacement in `Composition.Replacement` throughout composition. The UTF-16 range refers to the original field text. In a rich editor it refers to the hidden input's local window. A range based on a stale field value is omitted. Other compositions and the end event leave it nil.
+On macOS, `OnCompositionChange` reports an explicit nonempty replacement in `Composition.Replacement` throughout composition. The UTF-16 range refers to the original field text. In a rich editor it refers to the hidden input's local window. A stale range is omitted unless the rich editor can map it to its last insertion. Other compositions and the end event leave it nil.
 
 `Ref.CommitComposition` requests a commit. On Windows, Linux and in headless tests the draft may still lack the word being composed when the call returns. Wait for `OnCompositionChange` with `Composing: false` before reading and clearing the draft. It follows the final `OnChange`. When the user isn't composing, send immediately: there's no event to wait for.
 

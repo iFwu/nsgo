@@ -183,7 +183,7 @@ const (
 	// Count.
 	ItemImageInfo
 	// ItemSelection selects Selection in text field ID, after the batch's
-	// value; the platform clamps it to the text.
+	// value. Count, when nonzero, is one plus the edit count it applies to.
 	ItemSelection
 	// ItemScrollBy moves scroll view ID's offset by Point without
 	// clamping it, carrying a drag or glide in flight along, so the

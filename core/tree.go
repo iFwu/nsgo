@@ -1400,6 +1400,7 @@ type inputNode struct {
 	reportedOK      bool
 	composing       bool // an input method composition is active
 	staleRange      bool
+	before          *driver.InputSnapshot
 	composedSize    bool // reported was measured while composing
 	// Multiline scrolling and app-drawn scroll bar (scrollbars.go).
 	ownBar            ScrollbarMaker
@@ -4203,7 +4204,7 @@ func (t *Tree) Dispatch(ev driver.Event) {
 			t.within(n.owner, func() { s.changed(ev.Text) })
 		}
 		if h.change != nil {
-			t.within(n.owner, func() { h.change(ev.Text) })
+			t.within(n.owner, func() { in.withSnapshot(ev.Before, func() { h.change(ev.Text) }) })
 		}
 		// A controlled field the app did not follow goes back to its value.
 		if in.valueFn != nil {
@@ -4226,7 +4227,7 @@ func (t *Tree) Dispatch(ev driver.Event) {
 				t.within(n.owner, func() { s.selectionChanged(r) })
 			}
 			if in.selection != nil {
-				t.within(n.owner, func() { in.selection(r) })
+				t.within(n.owner, func() { in.withSnapshot(ev.Before, func() { in.selection(r) }) })
 			}
 		}
 		if h.textSelection != nil {
@@ -4292,7 +4293,7 @@ func (t *Tree) Dispatch(ev driver.Event) {
 			// A field may start composing before a value sent to it arrives.
 			// Its range then belongs to a different text for the whole session.
 			if !wasComposing || ev.Finished {
-				in.staleRange = ev.CompositionBase != "" && ev.CompositionBase != in.value
+				in.staleRange = ev.Before != nil && ev.Before.Text != in.value
 			}
 			if r := ev.CompositionReplacement; !ev.Finished && !in.staleRange && r.Start >= 0 && r.End > r.Start {
 				c.Replacement = &r
@@ -4314,7 +4315,7 @@ func (t *Tree) Dispatch(ev driver.Event) {
 						s.compose(c.Composing)
 					}
 					if in.composition != nil {
-						in.composition(c)
+						in.withSnapshot(ev.Before, func() { in.composition(c) })
 					}
 				})
 			}

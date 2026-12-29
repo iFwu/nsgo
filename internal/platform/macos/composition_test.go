@@ -64,8 +64,8 @@ func TestInputReportsDroppedComposition(t *testing.T) {
 					editor.Send(mark, apple.NSString(marked), apple.NSRange{Location: uint(len(marked))}, replace)
 					for _, e := range events {
 						if e.Kind == driver.EventCompositionChange && e.Text == marked {
-							if (replace.Length > 0 && e.CompositionBase != "ab字") || (replace.Length == 0 && e.CompositionBase != "") {
-								t.Error("expected the original field value only when starting a replacement")
+							if (replace.Length > 0 && (e.Before == nil || e.Before.Text != "ab字" || e.Before.Replacement != want)) || (marked == "we" && e.Before != nil) {
+								t.Error("expected the original field value at composition start")
 							}
 							if e.CompositionReplacement != want {
 								t.Errorf("replacement = %v, want %v", e.CompositionReplacement, want)

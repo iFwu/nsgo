@@ -239,3 +239,33 @@ func TestReplaced(t *testing.T) {
 		}
 	}
 }
+
+func TestEditsCarryNativeSelection(t *testing.T) {
+	s, events := newState(driver.EventSelectionChange, driver.EventCompositionChange)
+	s.Value("甲🙂乙", 0)
+	selected := driver.TextRange{Start: 1, End: 3}
+	s.SetSelection(selected)
+	s.Edited("甲x乙")
+	s.Selected(driver.TextRange{Start: 2, End: 2})
+	s.Edited("甲xy乙")
+	if len(*events) != 3 {
+		t.Fatal("expected two edits and a selection move")
+	}
+	for i, want := range []driver.InputSnapshot{
+		{Text: "甲🙂乙", Selection: selected},
+		{Text: "甲x乙", Selection: selected},
+		{Text: "甲x乙", Selection: driver.TextRange{Start: 2, End: 2}},
+	} {
+		if got := (*events)[i].Before; got == nil || *got != want {
+			t.Errorf("wrong native state before event %d", i)
+		}
+	}
+	if !s.Late(2) || s.Late(3) || s.Late(0) {
+		t.Fatal("selection freshness did not follow the edits")
+	}
+	s.Compose(true, "y", nil, nil, s.Known())
+	s.Value("甲", 2)
+	if !s.Late(3) {
+		t.Fatal("selection could interrupt a composition holding a new value")
+	}
+}

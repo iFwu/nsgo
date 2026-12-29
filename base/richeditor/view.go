@@ -431,10 +431,16 @@ type rv struct {
 	composing, sink   *core.Signal[string]
 	compSel           core.TextRange
 	compReplacement   compositionReplacement
+	compBefore        *core.InputSnapshot
 	compHasSel        bool
 	compClauses       []core.CompositionClause
 	compNotified      bool
 	typed             string
+	// The last insertion still addressable in the field while the
+	// editor's larger window is on its way.
+	recentText  string
+	recentRange core.TextRange
+	nativeMove  bool
 	// Ignore a pending platform commit only until the composition ends. The next ordinary edit may contain exactly the same text.
 	resettingComposition bool
 	// startingComposition suppresses endCompositionForApp during the initial
@@ -585,7 +591,12 @@ func (p View) Render(cx *core.Scope) core.Node {
 			v.bubbleMenu(),
 			v.linkHint(),
 			v.dragPreview(),
-			core.Show{When: func() bool { return v.focused.Get() && v.composing.Get() == "" }, Then: func(cx *core.Scope) core.Node {
+			core.Show{When: func() bool {
+				// Apple routes keys to the input method while marked. Keep the
+				// bindings ready for the first key after confirmation.
+				os := cx.Env().OS()
+				return v.focused.Get() && (os == core.OSMacOS || os == core.OSIOS || v.composing.Get() == "")
+			}, Then: func(cx *core.Scope) core.Node {
 				v.keys(cx)
 				return core.Group{}
 			}},
@@ -1100,6 +1111,7 @@ func (v *rv) changed(st *State, trs []*Transaction) {
 			v.endCompositionForApp()
 		}
 		if st.Doc != v.lastDoc || !st.Selection.Eq(v.lastSel) {
+			v.recentText, v.nativeMove = "", false
 			v.syncSink()
 		}
 	}

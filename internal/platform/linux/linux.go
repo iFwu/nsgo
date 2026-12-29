@@ -2316,6 +2316,9 @@ func (w *window) apply(b *driver.MountBatch) {
 		case driver.ItemInputValue:
 			w.setValue(v, it.Value, it.Count)
 		case driver.ItemSelection:
+			if v.fs.Late(it.Count) {
+				continue
+			}
 			w.selectRange(v, it.Selection)
 			if selections == nil {
 				selections = make(map[*view]bool)

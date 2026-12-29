@@ -2670,7 +2670,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 		case driver.ItemInputValue:
 			v.input.value(it.Value, it.Count)
 		case driver.ItemSelection:
-			if v.input != nil {
+			if v.input != nil && !v.input.fs.Late(it.Count) {
 				v.input.setSelection(it.Selection)
 			}
 		case driver.ItemInsertText:
@@ -3257,8 +3257,8 @@ func pressesBegan(self objc.ID, cmd objc.SEL, presses, event objc.ID) {
 				name = remoteArrowName(objc.Send[int](press, sel("type")))
 			}
 			if name != "" {
-				if name == "enter" && app.composing() {
-					// UIKit finishes the composition only if the controller passes Return on.
+				if app.composing() {
+					// UIKit owns candidate navigation, deletion and confirmation.
 					app.keyMatcher.Reset()
 					return
 				}

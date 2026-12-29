@@ -546,6 +546,13 @@ type SelectionGeometry struct {
 	Range, Focus Bounds
 }
 
+// InputSnapshot describes a native field immediately before an edit.
+type InputSnapshot struct {
+	Text        string
+	Selection   TextRange
+	Replacement TextRange
+}
+
 // Event is one report from the platform to the engine.
 type Event struct {
 	Kind  EventKind
@@ -631,9 +638,9 @@ type Event struct {
 	// CompositionReplacement is the nonempty UTF-16 range replaced at
 	// composition start in the field's original text, or zero if unspecified.
 	CompositionReplacement TextRange
-	// CompositionBase is the field value before an explicit replacement,
-	// supplied only on the first composition event to validate its offsets.
-	CompositionBase string
+	// Before is the field before a text change, selection move or the
+	// start of a composition. A nil snapshot means the host did not report it.
+	Before *InputSnapshot `json:"-"`
 	// Insets are what system UI covers of a modal (EventModalSize).
 	Insets Edges
 	// Touches are EventTouch's fingers.

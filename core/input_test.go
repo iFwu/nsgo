@@ -784,7 +784,7 @@ func TestCompositionReplacementNeedsCurrentField(t *testing.T) {
 		for i, text := range []string{"a", "an"} {
 			ev := driver.Event{ID: in.id, Kind: driver.EventCompositionChange, Text: text, CompositionReplacement: r}
 			if i == 0 {
-				ev.CompositionBase = base
+				ev.Before = &driver.InputSnapshot{Text: base}
 			}
 			h.tree.Dispatch(ev)
 			if !got.Composing || (got.Replacement != nil) != (base == "前新后") || got.Replacement != nil && *got.Replacement != r {
@@ -795,5 +795,22 @@ func TestCompositionReplacementNeedsCurrentField(t *testing.T) {
 		if got.Replacement != nil {
 			t.Fatal("replacement survived end")
 		}
+	}
+}
+
+func TestInputBeforeBelongsToTheReportingField(t *testing.T) {
+	var a, b Ref
+	var heard bool
+	h := newHost(t, Size{Width: 200, Height: 200}, func(*Scope) Node {
+		return Group{Input{Ref: &a, TestID: "a", OnChange: func(string) {
+			snapshot, ok := a.InputBefore()
+			_, other := b.InputBefore()
+			heard = ok && !other && snapshot.Text == "old" && snapshot.Selection.End == 2
+		}}, Input{Ref: &b}}
+	})
+	h.commit()
+	h.tree.Dispatch(driver.Event{Kind: driver.EventChangeText, ID: h.find("a").id, Text: "x", Before: &driver.InputSnapshot{Text: "old", Selection: TextRange{End: 2}}})
+	if _, ok := a.InputBefore(); ok || !heard {
+		t.Fatal("input state must be available only to this field's callback")
 	}
 }

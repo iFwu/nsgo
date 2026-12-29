@@ -53,17 +53,26 @@ func (s *State) send(ev driver.Event) {
 // Known is the text the engine knows the field holds.
 func (s *State) Known() string { return s.known }
 
+func (s *State) before() *driver.InputSnapshot {
+	return &driver.InputSnapshot{Text: s.known, Selection: s.selection}
+}
+
+// Late reports whether a selection targets an older edit or a value held
+// until composition ends. Zero leaves an unversioned selection alone.
+func (s *State) Late(count uint32) bool { return count != 0 && (count-1 < s.Count || s.Holds()) }
+
 // Edited reports the user's edit leaving text in the field, unless the
 // engine already knows it holds text. It returns whether it reported.
 func (s *State) Edited(text string) bool {
 	if text == s.known || s.replacing {
 		return false
 	}
+	before := s.before()
 	s.known = text
 	s.Count++
 	if s.Dispatch != nil {
 		// Always reported: the engine keeps the text.
-		s.Dispatch(driver.Event{Kind: driver.EventChangeText, ID: s.ID, Text: text, Count: s.Count})
+		s.Dispatch(driver.Event{Kind: driver.EventChangeText, ID: s.ID, Text: text, Count: s.Count, Before: before})
 	}
 	return true
 }
@@ -111,9 +120,10 @@ func (s *State) Compose(composing bool, text string, sel *driver.TextRange, clau
 		slices.Equal(clauses, s.clauses) {
 		return "", false
 	}
-	var base string
-	if !s.composing && s.CompositionReplacement.End != 0 {
-		base = s.known
+	var before *driver.InputSnapshot
+	if !s.composing {
+		before = s.before()
+		before.Replacement = s.CompositionReplacement
 	}
 	s.composing, s.composition, s.compSel, s.hasCompSel, s.clauses = composing, text, compSel, hasSel, slices.Clone(clauses)
 	if !composing && s.held != nil {
@@ -129,7 +139,7 @@ func (s *State) Compose(composing bool, text string, sel *driver.TextRange, clau
 		Text:                    text,
 		Finished:                !composing,
 		CompositionReplacement:  s.CompositionReplacement,
-		CompositionBase:         base,
+		Before:                  before,
 		CompositionSelection:    compSel,
 		HasCompositionSelection: hasSel,
 		Clauses:                 s.clauses,
@@ -164,8 +174,9 @@ func (s *State) Selected(r driver.TextRange) {
 	if r == s.selection || s.replacing {
 		return
 	}
+	before := s.before()
 	s.selection = r
-	s.send(driver.Event{Kind: driver.EventSelectionChange, Index: r.Start, Count: uint32(r.End)})
+	s.send(driver.Event{Kind: driver.EventSelectionChange, Before: before, Index: r.Start, Count: uint32(r.End)})
 }
 
 // Selection is the selection last reported or set.

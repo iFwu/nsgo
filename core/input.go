@@ -94,13 +94,37 @@ const (
 	KeyboardAppearanceDark
 )
 
+// InputSnapshot is a field's native text and UTF-16 selection before an
+// edit. Replacement is the explicit range taken back at composition start,
+// or zero when the input method did not specify one.
+type InputSnapshot = driver.InputSnapshot
+
+// InputBefore returns the native state for the current OnChange,
+// OnSelectionChange or initial OnCompositionChange callback. Editors
+// drawing their own text can map the edit even while a value is on its
+// way to the field. It returns false outside the callback or when the
+// platform does not supply a snapshot.
+func (r *Ref) InputBefore() (InputSnapshot, bool) {
+	if r.n == nil || r.n.deleted || r.n.input == nil || r.n.input.before == nil {
+		return InputSnapshot{}, false
+	}
+	return *r.n.input.before, true
+}
+
+func (in *inputNode) withSnapshot(before *driver.InputSnapshot, f func()) {
+	prev := in.before
+	in.before = before
+	defer func() { in.before = prev }()
+	f()
+}
+
 // SetSelection selects start to end, in UTF-16 units, in the element, a
 // text field; equal offsets place the caret.
 func (r *Ref) SetSelection(start, end int) {
 	if r.n == nil || r.n.deleted || r.n.input == nil {
 		return
 	}
-	r.t.commands = append(r.t.commands, driver.MountItem{Kind: driver.ItemSelection, ID: r.n.id, Selection: TextRange{Start: start, End: end}})
+	r.t.commands = append(r.t.commands, driver.MountItem{Kind: driver.ItemSelection, ID: r.n.id, Count: r.n.input.count + 1, Selection: TextRange{Start: start, End: end}})
 	r.t.changed = true
 }
 
