@@ -430,7 +430,7 @@ type rv struct {
 	focused           *core.Signal[bool]
 	composing, sink   *core.Signal[string]
 	compSel           core.TextRange
-	compReplacement   core.TextRange
+	compReplacement   compositionReplacement
 	compHasSel        bool
 	compClauses       []core.CompositionClause
 	compNotified      bool
@@ -1075,7 +1075,7 @@ func findBlockAt(b *block, pos int) *block {
 func (v *rv) sync(st *State) {
 	v.indexDecos(st)
 	v.compText = v.composing.GetUntracked()
-	v.compHead, _ = v.replacementPositions(v.compReplacement)
+	v.compHead, _ = v.compositionRange()
 	if v.root.built && v.root.nowNode == st.Doc &&
 		!v.root.subHasTextState && !v.root.subHasNodeDeco &&
 		len(v.widgetDecos) == 0 && len(v.inlineDecos) == 0 && len(v.nodeDecos) == 0 &&
@@ -1096,7 +1096,7 @@ func (v *rv) changed(st *State, trs []*Transaction) {
 		v.dirty = true
 	} else {
 		derived := len(trs) > 0 || (v.lastLineage != 0 && st.lineage == v.lastLineage && st.seq > v.lastSeq)
-		if !v.startingComposition && st.Doc != v.lastDoc && v.composing.GetUntracked() != "" && (!derived || !sameCaretText(v.lastDoc, v.lastSel, st.Doc, st.Selection)) {
+		if !v.startingComposition && st.Doc != v.lastDoc && v.composing.GetUntracked() != "" && (!derived || !v.mapComposition(st, trs)) {
 			v.endCompositionForApp()
 		}
 		if st.Doc != v.lastDoc || !st.Selection.Eq(v.lastSel) {
@@ -1151,7 +1151,7 @@ func (v *rv) buildText(b *block) {
 	comp := v.composing.GetUntracked()
 	compAt, compTo := -1, -1
 	if comp != "" {
-		if from, to := v.replacementPositions(v.compReplacement); from >= start && to <= end {
+		if from, to := v.compositionRange(); from >= start && to <= end {
 			compAt, compTo = from-start, to-start
 		}
 	}

@@ -632,3 +632,96 @@ func TestCompositionReplacesAcrossMarksInSinkWindow(t *testing.T) {
 	})
 	app.Settle()
 }
+
+func TestCompositionReplacementSurvivesSelectionMove(t *testing.T) {
+	for _, tc := range []struct {
+		name, end           string
+		remote, updateState bool
+	}{
+		{"click and commit", "订", false, false},
+		{"click and clear", "", false, false},
+		{"click then edit earlier paragraph", "订", true, false},
+		{"click then update state", "订", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prefix, window := "", ""
+			if tc.remote {
+				prefix, window = "one\n\n", "one"+sinkBreak
+			}
+			s, err := NewSession(SessionConfig{Extensions: StarterKit(StarterOptions{}), Markdown: prefix + "甲乙丙丁"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			app := nsgotest.Start(t, func(*core.Scope) core.Node {
+				return View{Editor: s, AutoFocus: true, Style: core.Style{Width: core.Pt(400), Height: core.Pt(120)}}
+			}, nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop, Pointer: core.PointerFine}))
+			app.Post(func() { s.Dispatch(s.State().Tr().SetSelection(SelectionAtEnd(s.State().Doc))) })
+			app.Settle()
+			id := app.Find("role:textbox").ID
+			offset := utf16Len(window) + 3
+			r := core.TextRange{Start: offset, End: offset + 1}
+			app.Report(nsgotest.Event{ID: id, Kind: nsgotest.EventCompositionChange, Text: "ding", CompositionReplacement: r})
+			app.Report(nsgotest.Event{ID: id, Kind: nsgotest.EventChangeText, Count: 1, Text: window + "甲乙丙ding"})
+			pos := s.State().Selection.Head() - 2
+			c, ok := s.CoordsAtPos(pos, 1)
+			if !ok {
+				t.Fatal("missing click position")
+			}
+			app.PressAt("id:rich-editor-content", core.Point{X: core.Points(c.X), Y: core.Points(c.Y + c.Height/2)})
+			if s.State().Selection.Head() != pos {
+				t.Fatal("click did not move the caret")
+			}
+			if tc.remote {
+				app.Post(func() {
+					tr := s.State().Tr().InsertText("!", 1, 1)
+					tr.Origin = OriginRemote
+					if tc.updateState {
+						next, err := s.State().Apply(tr)
+						if err != nil {
+							t.Error(err)
+							return
+						}
+						s.UpdateState(next)
+					} else {
+						s.Dispatch(tr)
+					}
+				})
+				app.Settle()
+				prefix = "!" + prefix
+			}
+			if got := strings.Join(app.Texts(), ""); got != strings.ReplaceAll(prefix, "\n", "")+"甲乙丙ding" {
+				t.Errorf("preedit moved: %q", got)
+			}
+			if tc.updateState {
+				// The marked block still owns the next update after a selection
+				// moves into another paragraph without a pointer event.
+				app.Post(func() {
+					st := s.State()
+					s.Dispatch(st.Tr().SetSelection(TextSelectionAt(st.Doc, 1, 3)))
+				})
+				app.Settle()
+				app.Report(nsgotest.Event{ID: id, Kind: nsgotest.EventCompositionChange, Text: "din", CompositionReplacement: r})
+				app.Report(nsgotest.Event{ID: id, Kind: nsgotest.EventChangeText, Count: 2, Text: window + "甲乙丙din"})
+				if got := strings.Join(app.Texts(), ""); got != "!one甲乙丙din" {
+					t.Errorf("updated preedit moved: %q", got)
+				}
+			}
+			before := s.State()
+			app.Report(nsgotest.Event{ID: id, Kind: nsgotest.EventChangeText, Count: 3, Text: window + "甲乙丙" + tc.end})
+			app.Report(nsgotest.Event{ID: id, Kind: nsgotest.EventCompositionChange, Finished: true})
+			want := prefix + "甲乙丙" + tc.end
+			if got := s.Text(); got != want {
+				t.Errorf("ended with %q, want %q", got, want)
+			}
+			app.Post(func() {
+				if !s.Run(Undo) || !s.State().Doc.Eq(before.Doc) || !s.State().Selection.Eq(before.Selection) {
+					t.Error("undo did not restore the text and moved caret")
+				}
+				if !s.Run(Redo) || s.Text() != want {
+					t.Error("redo changed the wrong text")
+				}
+			})
+			app.Settle()
+		})
+	}
+}
