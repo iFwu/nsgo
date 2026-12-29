@@ -394,17 +394,13 @@ func (v *rv) mapComposition(st *State, trs []*Transaction) bool {
 	old := v.lastDoc.Resolve(r.from)
 	from, to := r.from, r.to
 	if len(trs) == 0 {
-		// UpdateState has no step maps. Follow an unchanged textblock
-		// only when its identity gives an unambiguous position.
-		var start, matches int
-		st.Doc.Descendants(func(n *Node, pos int, _ *Node, _ int) bool {
-			if n == old.Parent() {
-				start = pos + 1
-				matches++
-			}
-			return !n.IsTextblock()
-		})
-		if matches != 1 {
+		// A paste can share one paragraph across cells. Editing the
+		// original may leave just the other cell in the new document.
+		if _, ok := uniqueTextblockStart(v.lastDoc, old.Parent()); !ok {
+			return false
+		}
+		start, ok := uniqueTextblockStart(st.Doc, old.Parent())
+		if !ok {
 			return false
 		}
 		from = start + old.ParentOffset
@@ -425,6 +421,18 @@ func (v *rv) mapComposition(st *State, trs []*Transaction) bool {
 	}
 	r.from, r.to = from, to
 	return true
+}
+
+func uniqueTextblockStart(doc, block *Node) (int, bool) {
+	var start, matches int
+	doc.Descendants(func(n *Node, pos int, _ *Node, _ int) bool {
+		if n == block {
+			start = pos + 1
+			matches++
+		}
+		return !n.IsTextblock()
+	})
+	return start, matches == 1
 }
 
 func (v *rv) applySinkDiff(held, text string, composed bool) int {

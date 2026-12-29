@@ -725,3 +725,70 @@ func TestCompositionReplacementSurvivesSelectionMove(t *testing.T) {
 		})
 	}
 }
+
+func TestCompositionReplacementInPastedCells(t *testing.T) {
+	for _, tc := range []struct {
+		name, final       string
+		mapped, overwrite bool
+	}{
+		{"paste then late commit", "订", false, false},
+		{"paste then late clear", "", false, false},
+		{"overwrite then late commit", "订", false, true},
+		{"overwrite then late clear", "", false, true},
+		{"mapped edit in second cell", "订", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := abcd(tableSchema(t))
+			s := tableSession(t, doc, cells(doc, 0, 0, 0, 1))
+			s.Paste("丁", "")
+			doc = s.State().Doc
+			first, second := cellPos(doc, 0, 0)+2, cellPos(doc, 0, 1)+2
+			if doc.Resolve(first).Parent() != doc.Resolve(second).Parent() {
+				t.Fatal("paste did not share the paragraph between cells")
+			}
+			s.Dispatch(s.State().Tr().SetSelection(TextSelectionAt(doc, first+1, first+1)))
+			if !tc.mapped {
+				s.DispatchTransaction = func(tr *Transaction) {
+					next, err := s.State().Apply(tr)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					s.UpdateState(next)
+				}
+			}
+			var active bool
+			app := nsgotest.Start(t, func(*core.Scope) core.Node {
+				return View{Editor: s, AutoFocus: true, Style: core.Style{Width: core.Pt(640), Height: core.Pt(360)},
+					OnCompositionChange: func(c core.Composition) { active = c.Composing }}
+			}, nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+			app.Settle()
+			id := app.Find("role:textbox").ID
+			app.Report(nsgotest.Event{ID: id, Kind: nsgotest.EventCompositionChange, Text: "ding", CompositionReplacement: core.TextRange{End: 1}})
+			app.Report(nsgotest.Event{ID: id, Kind: nsgotest.EventChangeText, Count: 1, Text: "ding" + sinkBreak + "丁"})
+			if !active || !strings.HasPrefix(strings.Join(app.Texts(), ""), "ding丁") {
+				t.Fatal("expected preedit in the first cell")
+			}
+			var visible string
+			var want []string
+			switch {
+			case tc.mapped:
+				app.Post(func() { s.Dispatch(s.State().Tr().InsertText("新", second, second+1)) })
+				visible, want = "ding新", []string{"订", "新", "c"}
+			case tc.overwrite:
+				app.Post(func() { s.Dispatch(s.State().Tr().InsertText("新", first, first+1)) })
+				visible, want = "新丁", []string{"新", "丁", "c"}
+			default:
+				app.Paste("role:textbox", core.PasteEvent{Text: "新"})
+				visible, want = "丁新丁", []string{"丁新", "丁", "c"}
+			}
+			app.Settle()
+			if active != tc.mapped || !strings.HasPrefix(strings.Join(app.Texts(), ""), visible) {
+				t.Errorf("after edit: composing=%v, visible=%v", active, app.Texts())
+			}
+			app.Report(nsgotest.Event{ID: id, Kind: nsgotest.EventChangeText, Count: 2, Text: tc.final + sinkBreak + "丁"})
+			app.Report(nsgotest.Event{ID: id, Kind: nsgotest.EventCompositionChange, Finished: true})
+			wantGrid(t, s.State(), want, []string{"d", "e", "f"}, []string{"g", "h", "i"})
+		})
+	}
+}
