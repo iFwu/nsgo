@@ -1399,6 +1399,7 @@ type inputNode struct {
 	reported        Size // the content size last reported
 	reportedOK      bool
 	composing       bool // an input method composition is active
+	staleRange      bool
 	composedSize    bool // reported was measured while composing
 	// Multiline scrolling and app-drawn scroll bar (scrollbars.go).
 	ownBar            ScrollbarMaker
@@ -4287,6 +4288,14 @@ func (t *Tree) Dispatch(ev driver.Event) {
 				Selection:    ev.CompositionSelection,
 				HasSelection: ev.HasCompositionSelection,
 				Clauses:      ev.Clauses,
+			}
+			// A field may start composing before a value sent to it arrives.
+			// Its range then belongs to a different text for the whole session.
+			if !wasComposing || ev.Finished {
+				in.staleRange = ev.CompositionBase != "" && ev.CompositionBase != in.value
+			}
+			if r := ev.CompositionReplacement; !ev.Finished && !in.staleRange && r.Start >= 0 && r.End > r.Start {
+				c.Replacement = &r
 			}
 			if ev.Finished {
 				c.Text, c.Selection, c.HasSelection, c.Clauses = "", TextRange{}, false, nil

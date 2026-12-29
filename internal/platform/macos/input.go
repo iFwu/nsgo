@@ -655,6 +655,14 @@ func handleSetMarkedText(self objc.ID, cmd objc.SEL, str objc.ID, selected, repl
 	}
 	in := pasteInput(self)
 	if in != nil {
+		// Super can report the first edit synchronously. Later calls replace
+		// marked text, not another range of the original field.
+		if !in.fs.Composing() {
+			in.fs.CompositionReplacement = driver.TextRange{}
+			if replacement.Location != nsNotFound && replacement.Length > 0 {
+				in.fs.CompositionReplacement = driver.TextRange{Start: int(replacement.Location), End: int(replacement.Location + replacement.Length)}
+			}
+		}
 		text, clauses := extractMarkedClauses(str, self.Send(sel("effectiveAppearance")))
 		in.markedClausesText = text
 		in.markedClauses = clauses

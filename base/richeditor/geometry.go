@@ -72,7 +72,7 @@ func (v *rv) coordsAtPos(pos int, upstream bool) (Rect2, bool) {
 	// composition runs, defaulting to the end when no inner selection was
 	// reported.
 	if st := v.s.State(); v.composing.GetUntracked() != "" && st.Selection.Head() == pos {
-		if start, length, ok := compositionTextRange(b.runs, off); ok {
+		if start, length, ok := compositionTextRange(b.runs, b.lastCompAt); ok {
 			if v.compHasSel {
 				text = start + min(max(v.compSel.End, 0), length)
 			} else {

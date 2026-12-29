@@ -143,7 +143,8 @@ type View struct {
 	OnSelectionChange func(s Selection)
 	// OnCompositionChange receives input-method composition state transitions
 	// (start, updates, commit, cancel, app-triggered end, blur and unmount
-	// cleanup), matching core.Input.OnCompositionChange.
+	// cleanup), matching core.Input.OnCompositionChange. Replacement
+	// counts UTF-16 units in the hidden field's window of textblocks.
 	OnCompositionChange func(core.Composition)
 	// OnPasteFiles receives pasted files and images, which insert nothing.
 	OnPasteFiles func(paths []string)
@@ -361,7 +362,7 @@ type relDeco struct {
 
 // textRun is a stretch of a textblock: DocLen positions at DocAt shown as
 // TextLen characters at TextAt. An atom's text is one position however long;
-// a composition takes none.
+// a composition takes the range it replaces, normally empty.
 type textRun struct {
 	docAt, docLen, textAt, textLen int
 	atom                           bool
@@ -429,6 +430,7 @@ type rv struct {
 	focused           *core.Signal[bool]
 	composing, sink   *core.Signal[string]
 	compSel           core.TextRange
+	compReplacement   core.TextRange
 	compHasSel        bool
 	compClauses       []core.CompositionClause
 	compNotified      bool
@@ -1073,7 +1075,7 @@ func findBlockAt(b *block, pos int) *block {
 func (v *rv) sync(st *State) {
 	v.indexDecos(st)
 	v.compText = v.composing.GetUntracked()
-	v.compHead = st.Selection.From()
+	v.compHead, _ = v.replacementPositions(v.compReplacement)
 	if v.root.built && v.root.nowNode == st.Doc &&
 		!v.root.subHasTextState && !v.root.subHasNodeDeco &&
 		len(v.widgetDecos) == 0 && len(v.inlineDecos) == 0 && len(v.nodeDecos) == 0 &&
@@ -1139,7 +1141,7 @@ const (
 )
 
 // buildText makes a textblock's pieces and runs: its children split at the
-// decorations, the composition at the caret.
+// decorations and the range an input method is composing over.
 func (v *rv) buildText(b *block) {
 	v.buildTextCount++
 	n, start := b.nowNode, b.pos+1
@@ -1147,15 +1149,19 @@ func (v *rv) buildText(b *block) {
 	var pieces []piece
 	var runs []textRun
 	comp := v.composing.GetUntracked()
-	compAt := -1
+	compAt, compTo := -1, -1
 	if comp != "" {
-		if head := v.s.State().Selection.From(); head >= start && head <= end {
-			compAt = head - start
+		if from, to := v.replacementPositions(v.compReplacement); from >= start && to <= end {
+			compAt, compTo = from-start, to-start
 		}
 	}
 	compAtRaw := compAt
 	textAt := 0
 	add := func(p piece, docAt, docLen int, atom bool) {
+		// Once the composition is drawn, skip what it covers.
+		if compAt < 0 && docAt < compTo {
+			return
+		}
 		l := utf16Len(p.text)
 		if p.attach {
 			// Its view stands in for the text, one position long.
@@ -1194,6 +1200,12 @@ func (v *rv) buildText(b *block) {
 			for _, cp := range compositionPieces(comp, v.compClauses) {
 				add(cp, at, 0, false)
 			}
+			// The trailing edge of the last clause maps to the original
+			// range's end. Earlier clauses take no document positions.
+			if compTo > at {
+				last := &runs[len(runs)-1]
+				last.docLen, last.atom = compTo-at, true
+			}
 			compAt = -1
 		}
 		widgetsAt(at, false)
@@ -1205,6 +1217,9 @@ func (v *rv) buildText(b *block) {
 		allEdges = make([]int, 0, len(widgets)+2*len(inlines)+1)
 		if compAt > 0 && compAt < blockSize {
 			allEdges = append(allEdges, compAt)
+		}
+		if compTo > compAt && compTo < blockSize {
+			allEdges = append(allEdges, compTo)
 		}
 		for _, d := range widgets {
 			if p := d.From - start; p > 0 && p < blockSize {
@@ -1279,7 +1294,7 @@ func (v *rv) buildText(b *block) {
 		size := c.NodeSize()
 		switch {
 		case c.IsText():
-			if compAt < 0 && len(widgets) == 0 && len(inlines) == 0 {
+			if compAt < 0 && at >= compTo && len(widgets) == 0 && len(inlines) == 0 {
 				composed(at)
 				add(piece{text: c.Text, marks: c.Marks}, at, size, false)
 			} else {

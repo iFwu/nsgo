@@ -22,7 +22,7 @@ The docs are at <https://nsgo.dev/docs/>; <https://nsgo.dev/llms.txt> lists ever
 
 Bind translated control words and changing field behaviors with their `…Func` fields to keep focus and input state (`core.Input` / `ui.Input` take `PlaceholderFunc`, `MaskedFunc`, `ReadonlyFunc`, `KeyboardTypeFunc`, `ReturnKeyTypeFunc` and `SubmitBehaviorFunc`). Number/code inputs and spinners accept `LabelFunc`; `ui.Select` has `PlaceholderFunc` and, when searchable, `SearchPlaceholderFunc` and `EmptyFunc`. Form rows/sections have title, detail, label and footer functions. A number input’s `Format` follows signals outside editing. [Forms](https://nsgo.dev/docs/forms.md)
 
-When sending a draft during an input method composition, call `Ref.CommitComposition` and wait for `OnCompositionChange` with `Composing: false` before reading or clearing it. Otherwise send immediately. [Forms](https://nsgo.dev/docs/forms.md#sending-a-draft)
+When sending a draft during an input method composition, call `Ref.CommitComposition` and wait for `OnCompositionChange` with `Composing: false` before reading or clearing it. Otherwise send immediately. On macOS, `Composition.Replacement` counts UTF-16 units in the original field text, the hidden input's local window for a rich editor. [Forms](https://nsgo.dev/docs/forms.md#sending-a-draft)
 
 ## Create and run
 

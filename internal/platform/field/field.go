@@ -21,6 +21,10 @@ type State struct {
 	Config   driver.InputConfig
 	Dispatch func(driver.Event)
 
+	// CompositionReplacement is the range the backend says the composition
+	// replaces in the original field text. Set it before the first Compose.
+	CompositionReplacement driver.TextRange
+
 	// Count is the user's edits reported.
 	Count       uint32
 	composing   bool
@@ -92,6 +96,7 @@ func (s *State) Compose(composing bool, text string, sel *driver.TextRange, clau
 	hasSel := false
 	if !composing {
 		text, clauses = "", nil
+		s.CompositionReplacement = driver.TextRange{}
 	} else if sel != nil {
 		n := driver.UTF16Len(text)
 		start := min(max(sel.Start, 0), n)
@@ -106,6 +111,10 @@ func (s *State) Compose(composing bool, text string, sel *driver.TextRange, clau
 		slices.Equal(clauses, s.clauses) {
 		return "", false
 	}
+	var base string
+	if !s.composing && s.CompositionReplacement.End != 0 {
+		base = s.known
+	}
 	s.composing, s.composition, s.compSel, s.hasCompSel, s.clauses = composing, text, compSel, hasSel, slices.Clone(clauses)
 	if !composing && s.held != nil {
 		h := s.held
@@ -119,6 +128,8 @@ func (s *State) Compose(composing bool, text string, sel *driver.TextRange, clau
 		Kind:                    driver.EventCompositionChange,
 		Text:                    text,
 		Finished:                !composing,
+		CompositionReplacement:  s.CompositionReplacement,
+		CompositionBase:         base,
 		CompositionSelection:    compSel,
 		HasCompositionSelection: hasSel,
 		Clauses:                 s.clauses,

@@ -74,6 +74,9 @@ type Event struct {
 	// EventCompositionChange's text when HasCompositionSelection is true.
 	CompositionSelection    core.TextRange
 	HasCompositionSelection bool
+	// CompositionReplacement is the nonempty UTF-16 range replaced at
+	// composition start in the field's original text, or zero if unspecified.
+	CompositionReplacement core.TextRange
 	// Insets are what system UI covers of a modal (EventModalSize).
 	Insets core.Edges
 	// Touches are EventTouch's fingers.
@@ -153,6 +156,7 @@ func (e Event) driverEvent() driver.Event {
 		Clauses:                 slices.Clone(e.Clauses),
 		CompositionSelection:    e.CompositionSelection,
 		HasCompositionSelection: e.HasCompositionSelection,
+		CompositionReplacement:  e.CompositionReplacement,
 		Insets:                  e.Insets,
 		Touches:                 slices.Clone(e.Touches),
 		TouchGeometry:           e.TouchGeometry.driverGeometry(),

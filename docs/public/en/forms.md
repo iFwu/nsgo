@@ -33,6 +33,8 @@ ui.Input{
 
 ## Sending a draft
 
+On macOS, `OnCompositionChange` reports an explicit nonempty replacement in `Composition.Replacement` throughout composition. The UTF-16 range refers to the original field text. In a rich editor it refers to the hidden input's local window. A range based on a stale field value is omitted. Other compositions and the end event leave it nil.
+
 `Ref.CommitComposition` requests a commit. On Windows, Linux and in headless tests the draft may still lack the word being composed when the call returns. Wait for `OnCompositionChange` with `Composing: false` before reading and clearing the draft. It follows the final `OnChange`. When the user isn't composing, send immediately: there's no event to wait for.
 
 ```go

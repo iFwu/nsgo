@@ -771,3 +771,29 @@ func TestInputEditCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestCompositionReplacementNeedsCurrentField(t *testing.T) {
+	var got Composition
+	h := newHost(t, Size{Width: 200, Height: 200}, func(cx *Scope) Node {
+		return Input{TestID: "in", Value: func() string { return "前新后" }, OnCompositionChange: func(c Composition) { got = c }}
+	})
+	h.commit()
+	in := h.find("in")
+	r := TextRange{End: 1}
+	for _, base := range []string{"新", "前旧后", "前新后"} {
+		for i, text := range []string{"a", "an"} {
+			ev := driver.Event{ID: in.id, Kind: driver.EventCompositionChange, Text: text, CompositionReplacement: r}
+			if i == 0 {
+				ev.CompositionBase = base
+			}
+			h.tree.Dispatch(ev)
+			if !got.Composing || (got.Replacement != nil) != (base == "前新后") || got.Replacement != nil && *got.Replacement != r {
+				t.Fatalf("base %q update %d: replacement %v", base, i, got.Replacement)
+			}
+		}
+		h.tree.Dispatch(driver.Event{ID: in.id, Kind: driver.EventCompositionChange, Finished: true})
+		if got.Replacement != nil {
+			t.Fatal("replacement survived end")
+		}
+	}
+}

@@ -520,3 +520,115 @@ func TestViewOnCompositionChange(t *testing.T) {
 		}
 	})
 }
+
+func TestCompositionReplacesMarkedRange(t *testing.T) {
+	for _, tc := range []struct {
+		name, prefix, old, suffix, commit string
+	}{
+		{"reconvert", "前缀", "字", "", "词"},
+		{"drop", "前缀", "字", "", ""},
+		{"surrogate pair", "😀", "🙂", "尾", "好"},
+		{"repeated", "文", "文", "文", "文字"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := tc.prefix + tc.old + tc.suffix
+			s, err := NewSession(SessionConfig{Extensions: StarterKit(StarterOptions{}), Markdown: original})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var comp core.Composition
+			var ref Ref
+			app := nsgotest.Start(t, func(*core.Scope) core.Node {
+				return View{Editor: s, Ref: &ref, AutoFocus: true, Style: core.Style{Width: core.Pt(400), Height: core.Pt(120)},
+					OnCompositionChange: func(c core.Composition) { comp = c }}
+			}, nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+			r := core.TextRange{Start: utf16Len(tc.prefix), End: utf16Len(tc.prefix + tc.old)}
+			app.Post(func() {
+				st := s.State()
+				s.Dispatch(st.Tr().SetSelection(TextSelectionAt(st.Doc, 1+r.End, 1+r.End)))
+			})
+			app.Settle()
+			id := app.Find("role:textbox").ID
+			before := s.State()
+			change := func(count uint32, text string) {
+				app.Report(nsgotest.Event{ID: id, Kind: nsgotest.EventChangeText, Count: count, Text: tc.prefix + text + tc.suffix})
+			}
+			var caretX core.Points
+			for i, marked := range []string{"w", "we"} {
+				app.Report(nsgotest.Event{ID: id, Kind: nsgotest.EventCompositionChange, Text: marked, CompositionReplacement: r,
+					HasCompositionSelection: true, CompositionSelection: core.TextRange{Start: 1, End: 1}})
+				change(uint32(i+1), marked)
+				if got := strings.Join(app.Texts(), ""); got != tc.prefix+marked+tc.suffix || s.State() != before {
+					t.Fatalf("preedit %q, document %q", got, s.Text())
+				}
+				if comp.Replacement == nil || *comp.Replacement != r {
+					t.Fatalf("replacement %v, want %v", comp.Replacement, r)
+				}
+				*comp.Replacement = core.TextRange{}
+				x := app.Find("id:rich-editor-caret").Bounds().Origin.X
+				if i == 0 {
+					caretX = x
+				} else if x != caretX {
+					t.Fatalf("fixed inner caret moved from %v to %v", caretX, x)
+				}
+				b := ref.v.textblockAt(1)
+				if b.textOf(r.End) != r.Start+len(marked) || b.docOf(r.Start+len(marked)) != r.End {
+					t.Fatal("replacement end does not map to the suffix")
+				}
+			}
+			change(3, tc.commit)
+			app.Report(nsgotest.Event{ID: id, Kind: nsgotest.EventCompositionChange, Finished: true})
+			want := tc.prefix + tc.commit + tc.suffix
+			if comp.Composing || comp.Replacement != nil || s.Text() != want || s.State().Selection.Head() != 1+utf16Len(tc.prefix+tc.commit) {
+				t.Fatalf("commit %q at %d, composition %+v", s.Text(), s.State().Selection.Head(), comp)
+			}
+			app.Post(func() {
+				if !s.Run(Undo) || !s.State().Doc.Eq(before.Doc) || !s.State().Selection.Eq(before.Selection) {
+					t.Error("undo did not restore original text and caret")
+				}
+				if !s.Run(Redo) || s.Text() != want {
+					t.Error("redo did not restore commit")
+				}
+			})
+			app.Settle()
+			app.Compose("role:textbox", "x")
+			if comp.Replacement != nil || strings.Join(app.Texts(), "") != tc.prefix+tc.commit+"x"+tc.suffix {
+				t.Fatal("next composition reused replacement")
+			}
+		})
+	}
+}
+
+func TestCompositionReplacesAcrossMarksInSinkWindow(t *testing.T) {
+	s, err := NewSession(SessionConfig{Extensions: StarterKit(StarterOptions{}), Markdown: "one\n\n😀**甲乙**丙丁"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := nsgotest.Start(t, func(*core.Scope) core.Node {
+		return View{Editor: s, AutoFocus: true, Style: core.Style{Width: core.Pt(400), Height: core.Pt(120)}}
+	})
+	app.Post(func() {
+		st := s.State()
+		s.Dispatch(st.Tr().SetSelection(SelectionAtEnd(st.Doc)))
+	})
+	app.Settle()
+	id := app.Find("role:textbox").ID
+	before := s.State()
+	// The previous paragraph and separator occupy four field units.
+	app.Report(nsgotest.Event{ID: id, Kind: nsgotest.EventCompositionChange, Text: "bing", CompositionReplacement: core.TextRange{Start: 7, End: 9},
+		Clauses: []core.CompositionClause{{Range: core.TextRange{End: 2}, Thick: true}}})
+	if got := strings.Join(app.Texts(), ""); got != "one😀甲bing丁" {
+		t.Fatalf("visible preedit %q", got)
+	}
+	app.Report(nsgotest.Event{ID: id, Kind: nsgotest.EventChangeText, Count: 1, Text: "one" + sinkBreak + "😀甲冰丁"})
+	app.Report(nsgotest.Event{ID: id, Kind: nsgotest.EventCompositionChange, Finished: true})
+	if s.Text() != "one\n\n😀甲冰丁" || s.State().Selection.Head() != SelectionAtEnd(s.State().Doc).Head()-1 {
+		t.Fatalf("commit %q at %d", s.Text(), s.State().Selection.Head())
+	}
+	app.Post(func() {
+		if !s.Run(Undo) || !s.State().Doc.Eq(before.Doc) || !s.State().Selection.Eq(before.Selection) {
+			t.Error("undo did not restore the marks and caret")
+		}
+	})
+	app.Settle()
+}

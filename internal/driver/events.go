@@ -628,6 +628,12 @@ type Event struct {
 	// HasCompositionSelection is true.
 	CompositionSelection    TextRange
 	HasCompositionSelection bool
+	// CompositionReplacement is the nonempty UTF-16 range replaced at
+	// composition start in the field's original text, or zero if unspecified.
+	CompositionReplacement TextRange
+	// CompositionBase is the field value before an explicit replacement,
+	// supplied only on the first composition event to validate its offsets.
+	CompositionBase string
 	// Insets are what system UI covers of a modal (EventModalSize).
 	Insets Edges
 	// Touches are EventTouch's fingers.
