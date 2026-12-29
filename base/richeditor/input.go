@@ -80,8 +80,8 @@ func (v *rv) sinkView() core.Node {
 			}
 			replacement, before := v.compReplacement, v.compBefore
 			v.setComposition("", core.TextRange{}, false, nil)
-			v.flushSink(true, replacement, before)
-			v.notifyCompositionEnded()
+			inserted := v.flushSink(true, replacement, before)
+			v.notifyCompositionEnded(!c.Composing && inserted)
 		},
 		OnFocus: func() {
 			v.focused.Set(true)
@@ -93,7 +93,7 @@ func (v *rv) sinkView() core.Node {
 		OnBlur: func() {
 			v.focused.Set(false)
 			v.closeEditMenu()
-			v.notifyCompositionEnded()
+			v.notifyCompositionEnded(false)
 			v.clearSink()
 			if v.p.OnBlur != nil {
 				v.p.OnBlur()
@@ -220,13 +220,13 @@ func (v *rv) endCompositionForApp() {
 	// Record what the platform currently holds so syncSink replaces it with the new document's window even if v.typed already matched the new text.
 	v.typed = v.sink.GetUntracked()
 	v.sinkRef.CommitComposition()
-	v.notifyCompositionEnded()
+	v.notifyCompositionEnded(false)
 }
 
 func (v *rv) notifyCurrentComposition() {
 	text := v.composing.GetUntracked()
 	if text == "" {
-		v.notifyCompositionEnded()
+		v.notifyCompositionEnded(false)
 		return
 	}
 	v.compNotified = true
@@ -247,12 +247,14 @@ func (v *rv) notifyCurrentComposition() {
 	})
 }
 
-func (v *rv) notifyCompositionEnded() {
+func (v *rv) notifyCompositionEnded(committed bool) {
 	if !v.compNotified {
 		return
 	}
 	v.compNotified = false
 	if v.p.OnCompositionChange != nil {
+		v.compCommitted = committed
+		defer func() { v.compCommitted = false }()
 		v.p.OnCompositionChange(core.Composition{})
 	}
 }
@@ -358,7 +360,8 @@ func (v *rv) markedReplacement(r core.TextRange) compositionReplacement {
 // The sink is set again only when the document stops matching it: the caret
 // moving to another textblock, or a change that leaves the block's text
 // other than the sink's.
-func (v *rv) flushSink(composed bool, replacement compositionReplacement, before *core.InputSnapshot) {
+func (v *rv) flushSink(composed bool, replacement compositionReplacement, before *core.InputSnapshot) bool {
+	doc := v.s.State().Doc
 	v.flushing, v.dirty = true, false
 	text, held := v.sink.GetUntracked(), v.typed
 	sel := v.sinkSel
@@ -378,6 +381,7 @@ func (v *rv) flushSink(composed bool, replacement compositionReplacement, before
 		diff = editsink.Diff(held, text, sel.Start)
 	}
 	at, replaced := v.commitReplacement(replacement, held, text)
+	inserted := replaced && at > replacement.field.Start
 	if !replaced {
 		if !stale {
 			v.applySinkRemoval(held, diff)
@@ -388,6 +392,7 @@ func (v *rv) flushSink(composed bool, replacement compositionReplacement, before
 				comp = v.compID
 			}
 			v.s.TypeText(diff.Added, comp)
+			inserted = true
 		}
 		at = diff.Caret
 	}
@@ -411,6 +416,7 @@ func (v *rv) flushSink(composed bool, replacement compositionReplacement, before
 	if !reported && (before == nil || v.typed == text) {
 		v.fieldSel, v.fieldSent = caret, false
 	}
+	return inserted && text != held && v.s.State().Doc != doc
 }
 
 // A diff can place a replacement in the wrong run of repeated characters.
@@ -502,6 +508,9 @@ func uniqueTextblockStart(doc, block *Node) (int, bool) {
 // First try the exact native range. A common prefix in a replacement
 // is part of what the user typed, even if the document no longer has it.
 func nativeDiff(b core.InputSnapshot, text string) editsink.Edit {
+	if b.Text == text {
+		return editsink.Edit{Caret: b.Selection.End}
+	}
 	r := editsink.NormalizeRange(b.Selection)
 	if b.Replacement.End > b.Replacement.Start {
 		r = b.Replacement

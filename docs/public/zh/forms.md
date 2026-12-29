@@ -32,6 +32,8 @@ ui.Input{
 - iOS 上的自绘编辑器可以通过 `core.Input.HistoryActions` 返回文档当前可执行的 `core.EditUndo` 和 `core.EditRedo` 位，在 `OnEditAction` 中逐个处理。返回零表示两项都不可用。函数为 nil 时沿用输入框的系统历史。富文本编辑器已接入会话历史。
 - `Suggest` 配合 `ui.SuggestList`，在 `@` 或其他触发字符后提供补全。
 
+富文本编辑器组字时可调用 `base/richeditor.Ref.CommitComposition()` 请求结束组字。焦点保持不变，输入法可能保留当前拼音。原生结束事件会先应用最后一次编辑，再调用 `OnCompositionChange`，请在 `Composing` 为 false 的回调内同步查询 `ref.CompositionCommitted()`。返回 true 时，会话正文已包含本次原生落字。取消、删除、同字回改、清理及回调外均返回 false。换稿、失焦、卸载也可能触发结束通知，应在这些情况下取消待处理操作。
+
 ## 焦点与键盘
 
 `Ref.Focus()` 聚焦文本框；`cx.DismissKeyboard()` 收起手机键盘。`OnFocus` 和 `OnBlur` 跟踪焦点。

@@ -229,6 +229,25 @@ func (r *Ref) Focus() {
 	}
 }
 
+// CommitComposition asks the focused field to finish composing without
+// choosing a candidate or moving focus. The request is asynchronous. Read
+// the session on the native OnCompositionChange end, after the final edit.
+// Blur, unmount and document changes can also end composition. An idle or
+// unmounted view does nothing.
+func (r *Ref) CommitComposition() {
+	if r != nil && r.v != nil && r.v.composing.GetUntracked() != "" {
+		r.v.sinkRef.CommitComposition()
+	}
+}
+
+// CompositionCommitted reports whether this OnCompositionChange end
+// followed a native edit that inserted text into the document. It is
+// false outside that callback, on cleanup, and for deletion or unchanged
+// text (an unchanged reconversion can also be a cancellation).
+func (r *Ref) CompositionCommitted() bool {
+	return r != nil && r.v != nil && r.v.compCommitted
+}
+
 // Blur gives the keyboard back.
 func (r *Ref) Blur() {
 	if r.v != nil {
@@ -435,6 +454,7 @@ type rv struct {
 	compHasSel        bool
 	compClauses       []core.CompositionClause
 	compNotified      bool
+	compCommitted     bool
 	typed             string
 	// The last insertion still addressable in the field while the
 	// editor's larger window is on its way.
@@ -526,7 +546,7 @@ func (p View) Render(cx *core.Scope) core.Node {
 	s.views = append(s.views, h)
 	stop := s.Subscribe(func(st *State, trs []*Transaction) { v.changed(st, trs) })
 	cx.Cleanup(func() {
-		v.notifyCompositionEnded()
+		v.notifyCompositionEnded(false)
 		stop()
 		s.views = slices.DeleteFunc(s.views, func(o *viewHandle) bool { return o == h })
 		if p.Ref != nil && p.Ref.v == v {
