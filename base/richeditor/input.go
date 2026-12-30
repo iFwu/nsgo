@@ -79,8 +79,8 @@ func (v *rv) sinkView() core.Node {
 			}
 			replacement, before := v.compReplacement, v.compBefore
 			v.setComposition("", core.TextRange{}, false, nil)
-			v.flushSink(true, replacement, before)
-			v.notifyCompositionEnded()
+			inserted := v.flushSink(true, replacement, before)
+			v.notifyCompositionEnded(!c.Composing && inserted)
 		},
 		OnFocus: func() {
 			v.focused.Set(true)
@@ -92,7 +92,7 @@ func (v *rv) sinkView() core.Node {
 		OnBlur: func() {
 			v.focused.Set(false)
 			v.closeEditMenu()
-			v.notifyCompositionEnded()
+			v.notifyCompositionEnded(false)
 			v.clearSink()
 			if v.p.OnBlur != nil {
 				v.p.OnBlur()
@@ -212,13 +212,13 @@ func (v *rv) endCompositionForApp() {
 	// Record what the platform currently holds so syncSink replaces it with the new document's window even if v.typed already matched the new text.
 	v.typed = v.sink.GetUntracked()
 	v.sinkRef.CommitComposition()
-	v.notifyCompositionEnded()
+	v.notifyCompositionEnded(false)
 }
 
 func (v *rv) notifyCurrentComposition() {
 	text := v.composing.GetUntracked()
 	if text == "" {
-		v.notifyCompositionEnded()
+		v.notifyCompositionEnded(false)
 		return
 	}
 	v.compNotified = true
@@ -239,12 +239,14 @@ func (v *rv) notifyCurrentComposition() {
 	})
 }
 
-func (v *rv) notifyCompositionEnded() {
+func (v *rv) notifyCompositionEnded(committed bool) {
 	if !v.compNotified {
 		return
 	}
 	v.compNotified = false
 	if v.p.OnCompositionChange != nil {
+		v.compCommitted = committed
+		defer func() { v.compCommitted = false }()
 		v.p.OnCompositionChange(core.Composition{})
 	}
 }
