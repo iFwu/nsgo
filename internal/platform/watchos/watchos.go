@@ -730,7 +730,11 @@ func (s *surface) create(kind driver.ViewKind, id driver.NodeID) *view {
 		})
 		v.image.Dispatch = func(e driver.Event) { v.report(e) }
 	case driver.KindInput:
-		v.field = &field.State{ID: id, Dispatch: func(e driver.Event) { s.engine.Dispatch(e) }}
+		v.field = &field.State{ID: id, Dispatch: func(e driver.Event) {
+			// The system text input reports text alone, never a selection.
+			e.ShownSelection = nil
+			s.engine.Dispatch(e)
+		}}
 	case driver.KindWeb, driver.KindVideo, driver.KindNative, driver.KindShader:
 		// watchOS has no web views, players the app places, components
 		// but SF Symbols (configureNative) or Metal: they show as empty

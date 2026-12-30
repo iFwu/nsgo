@@ -1709,6 +1709,8 @@ type inputNode struct {
 	composedSize    bool // reported was measured while composing
 	// continueLists is Input's, and at the selection as far as the engine knows.
 	continueLists bool
+	nativeEdits   bool
+	before        *InputSnapshot
 	at            TextRange
 	// typedCaret is where the platform reports the caret after a line break that a list went on from, and listCaret where the value sent for it puts it. They are equal when no report is due.
 	typedCaret, listCaret int
@@ -4182,6 +4184,7 @@ func (t *Tree) mountInput(cx *Scope, parent *node, v Input) {
 		PasteBehavior: v.PasteBehavior, ReportTextCommands: v.OnTextCommand != nil, ReportCaretDrag: v.OnCaretDrag != nil}
 	n.ownExtra().input = in
 	in.setContinueLists(v.ContinueLists)
+	in.nativeEdits = v.NativeEdits
 	in.suggest = v.Suggest
 	if in.suggest != nil {
 		in.suggest.bind(t, n)
@@ -4790,7 +4793,7 @@ func (t *Tree) Dispatch(ev driver.Event) {
 			t.within(n.owner, func() { s.changed(text) })
 		}
 		if h.change != nil {
-			t.within(n.owner, func() { h.change(text) })
+			t.within(n.owner, func() { in.withSnapshot(&ev, func() { h.change(text) }) })
 		}
 		// A controlled field the app did not follow goes back to its value.
 		if in.valueFn != nil {
@@ -4814,7 +4817,7 @@ func (t *Tree) Dispatch(ev driver.Event) {
 	case driver.EventSelectionChange:
 		if in := n.input; in != nil {
 			r := TextRange{Start: ev.Index, End: int(ev.Count)}
-			if s := in.selected(r); s != r || ev.Shown == nil {
+			if s := in.selected(r); s != r || ev.Shown == nil || in.hasSnapshot(&ev) {
 				r = s
 			} else {
 				r = placed(*ev.Shown, in.value, r)
@@ -4824,7 +4827,7 @@ func (t *Tree) Dispatch(ev driver.Event) {
 				t.within(n.owner, func() { s.selectionChanged(r) })
 			}
 			if in.selection != nil {
-				t.within(n.owner, func() { in.selection(r) })
+				t.within(n.owner, func() { in.withSnapshot(&ev, func() { in.selection(r) }) })
 			}
 		}
 		if h.textSelection != nil {
@@ -4916,7 +4919,7 @@ func (t *Tree) Dispatch(ev driver.Event) {
 						s.compose(c.Composing)
 					}
 					if in.composition != nil {
-						in.composition(c)
+						in.withSnapshot(&ev, func() { in.composition(c) })
 					}
 				})
 			}
