@@ -77,6 +77,11 @@ type Composition struct {
 	Selection TextRange
 	// HasSelection reports whether the input method reported Selection.
 	HasSelection bool
+	// Replacement is the nonempty UTF-16 range explicitly replaced by
+	// macOS at composition start, in the field's text before composition.
+	// It stays the same on updates. A stale or missing range and the end
+	// event leave it nil.
+	Replacement *TextRange
 	// Clauses are how the input method styles Text, for a view that
 	// draws the composition itself, such as a terminal or rich editor: nil
 	// where the platform does not say, which draws a solid line under the
