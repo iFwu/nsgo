@@ -1620,7 +1620,8 @@ func (a *App) press(key, code string) {
 		a.keyMatcher.Reset()
 		return
 	}
-	if a.env != nil && (a.env.OS == driver.OSMacOS || a.env.OS == driver.OSIOS) {
+	// Escape still reaches the field's composition cancellation below.
+	if k != "escape" && a.env != nil && (a.env.OS == driver.OSMacOS || a.env.OS == driver.OSIOS) {
 		if v := a.focusedView(); v != nil && v.Composing != "" {
 			a.keyMatcher.Reset()
 			return
