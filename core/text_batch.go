@@ -134,7 +134,7 @@ func (t *Tree) batchMeasureTexts(root *node, space Size, fill bool) {
 					enqueue(tn, Auto)
 				}
 				if hasOuterW {
-					enqueue(tn, Points(innerW))
+					enqueue(tn, Points(n.lstate.WrapWidth(innerW, tn.ratio)))
 				}
 			}
 			return

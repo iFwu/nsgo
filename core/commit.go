@@ -249,15 +249,40 @@ func (t *Tree) commit(shared bool) *driver.MountBatch {
 	return b
 }
 
-// timeLayout lays the tree out, adding the time to the commit's causes while traces record them.
-func (t *Tree) timeLayout() {
-	if !driver.TraceCauses {
-		t.layout()
+// syncWrap queues a new layout only if the rounded edges move a line
+// break far enough to change the height layout used.
+func (t *Tree) syncWrap(n *node, width Points) {
+	tn := n.text
+	if tn.noWrap || !tn.resolved || width <= 0 {
 		return
 	}
-	began := time.Now()
+	if n.lstate.SetWrapWidth(float32(width), tn.ratio, func(w float32) float32 {
+		return float32(ceil(tn.size(Points(w)).Height, tn.ratio))
+	}) {
+		t.rewrap = append(t.rewrap, n)
+	}
+}
+
+// timeLayout lays the tree out, adding the time to the commit's causes while traces record them.
+func (t *Tree) timeLayout() {
+	var began time.Time
+	if driver.TraceCauses {
+		began = time.Now()
+	}
 	t.layout()
-	t.rt.causes.layout += time.Since(began)
+	// Mark after the frame walk clears the dirty flags, before lists
+	// and layout handlers see the height of a row or its neighbours.
+	if len(t.rewrap) > 0 {
+		for _, n := range t.rewrap {
+			t.markLayout(n)
+		}
+		clear(t.rewrap)
+		t.rewrap = t.rewrap[:0]
+		t.layout()
+	}
+	if driver.TraceCauses {
+		t.rt.causes.layout += time.Since(began)
+	}
 }
 
 func styleSettleTime(s *Style) time.Duration {

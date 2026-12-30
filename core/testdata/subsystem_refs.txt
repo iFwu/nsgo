@@ -1223,6 +1223,7 @@ Tree.batchMeasureTexts textNode
 Tree.batchMeasureTexts textNode.ensurePrepared
 Tree.batchMeasureTexts textNode.hash
 Tree.batchMeasureTexts textNode.noWrap
+Tree.batchMeasureTexts textNode.ratio
 Tree.batchMeasureTexts textNode.resolved
 Tree.batchTextBox Tree
 Tree.batchTextBox Tree.measures
@@ -1970,6 +1971,7 @@ Tree.syncContent Tree
 Tree.syncContent Tree.attachRefit
 Tree.syncContent Tree.invalidatePageOrigins
 Tree.syncContent Tree.mark
+Tree.syncContent Tree.syncWrap
 Tree.syncContent inputNode.config
 Tree.syncContent inputNode.platformScroll
 Tree.syncContent node

@@ -184,6 +184,48 @@ func TestGridMeasuresTextAtItsContentWidth(t *testing.T) {
 	}
 }
 
+func TestGridWrapsAtTheRoundedContentWidth(t *testing.T) {
+	// The eight glyphs take 114.6 points. At 720 the first track offers
+	// 114.625 inside its padding, but its edges leave just 114.5.
+	var lines int
+	h := newHost(t, Size{Width: 720, Height: 200}, func(*Scope) Node {
+		return View{Style: Style{Display: DisplayGrid, BorderWidth: 1, GridTemplateColumns: "3fr 6fr 7fr"}, Children: []Node{
+			Text{TestID: "cell", Content: "abcdefgh", Style: Style{FontSize: 23.875, LineHeight: 30, Padding: Symmetric(7, 10), Overflow: Hidden},
+				OnTextLayout: func(l []TextLine) { lines = len(l) }},
+			View{TestID: "next", Style: Style{GridRow: GridLines{Start: GridLine(2)}, Height: Pt(10)}},
+		}}
+	})
+	h.tree.SetEnvironment(Environment{PixelRatio: 2})
+	for _, c := range []struct {
+		width Points
+		rows  int
+	}{{720, 2}, {719, 2}, {721, 1}, {720, 2}} {
+		h.tree.Resize(Size{Width: c.width, Height: 200}, Geometry{})
+		h.commit()
+		cell, next := h.find("cell").frame, h.find("next").frame
+		if lines != c.rows || cell.Size.Height != 14+30*Points(c.rows) || next.Origin.Y != cell.Origin.Y+cell.Size.Height {
+			t.Errorf("at %v: %d lines in %v, next row at %v, want room for %d lines", c.width, lines, cell, next.Origin.Y, c.rows)
+		}
+	}
+}
+
+func TestWrapFollowsBothRoundedEdges(t *testing.T) {
+	var left *Signal[Points]
+	h := newHost(t, Size{Width: 200, Height: 100}, func(cx *Scope) Node {
+		left = NewSignal(cx, Points(0))
+		return View{StyleFunc: func() Style { return Style{Width: Pt(114.625), Margin: Edges{Left: left.Get()}} },
+			Children: []Node{Text{TestID: "text", Content: "abcdefgh", Style: Style{FontSize: 23.875, LineHeight: 30}}}}
+	})
+	h.tree.SetEnvironment(Environment{PixelRatio: 2})
+	for _, c := range []struct{ x, width, height Points }{{0, 114.5, 60}, {0.1875, 115, 30}, {0, 114.5, 60}} {
+		left.Set(c.x)
+		h.commit()
+		if got := h.find("text").frame.Size; got != (Size{Width: c.width, Height: c.height}) {
+			t.Errorf("at %v: text size %v, want %v by %v", c.x, got, c.width, c.height)
+		}
+	}
+}
+
 // TestGridBaselineRowsOfWrappingTexts is a history list's case (#280): rows of a title, a smaller status and a message in a baseline-aligned grid. Texts report no baseline of their own, so a row aligns its texts' one-line boxes by their bottoms; a text that wraps at its min-content width must not push its row's other cells down by its wrapped height.
 func TestGridBaselineRowsOfWrappingTexts(t *testing.T) {
 	for name, rows := range map[string][][3]string{

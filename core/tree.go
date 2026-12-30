@@ -135,6 +135,7 @@ type Tree struct {
 	topBackground  Color
 	topBgDirty     bool
 	hasAttachments bool
+	rewrap         []*node
 	// attachRefit lists the texts with attachments whose content width
 	// changed in a layout, and attachFitted those whose attachments were
 	// fitted to their width in this commit (fitAttachments).

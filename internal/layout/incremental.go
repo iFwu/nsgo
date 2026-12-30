@@ -119,6 +119,41 @@ func MeasuresAsBefore(n Node) bool {
 	return true
 }
 
+type wrapWidth struct {
+	available, placed float32
+}
+
+// WrapWidth is the number of points a leaf wraps in at a definite content
+// width. Before placement, assume the leading edge is on a pixel.
+func (s *State) WrapWidth(width, ratio float32) float32 {
+	if s != nil && s.extra != nil && s.extra.wrap.available == width && width > 0 {
+		return s.extra.wrap.placed
+	}
+	r := pixels(ratio)
+	return float32(pixel(width, r) / r)
+}
+
+// SetWrapWidth records the width between the placed content edges and
+// reports whether the caller must invalidate layout. Dropping the old
+// width can change a cached answer too, e.g. when an ancestor moves back.
+func (s *State) SetWrapWidth(placed, ratio float32, height func(float32) float32) bool {
+	u := &s.Unrounded
+	width := u.Size.Width - rectHSum(rectAdd(u.Padding, u.Border))
+	ex := s.ensureExtra()
+	old := ex.wrap
+	next := wrapWidth{width, placed}
+	if old == next {
+		return false
+	}
+	ex.wrap = next
+	r := pixels(ratio)
+	changed := func(w wrapWidth) bool {
+		before := float32(pixel(w.available, r) / r)
+		return before != w.placed && height(before) != height(w.placed)
+	}
+	return changed(next) || changed(old)
+}
+
 // RoundFrom snaps the Unrounded layouts of n's subtree to device pixels,
 // as Round does for a whole tree, where origin is the unrounded position
 // of the box n's location is relative to in its layout root.

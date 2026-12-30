@@ -53,6 +53,7 @@ type stateExtra struct {
 	// computed from (MeasuresAsBefore).
 	asked    []answer
 	askedBuf [2]answer
+	wrap     wrapWidth
 }
 
 // State is what layout keeps for a node: its results, its cache and the

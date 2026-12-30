@@ -113,6 +113,8 @@ func (n *node) Measure(known layout.Size[layout.Opt], available layout.Size[layo
 			width = Points(available.Width.Value)
 			if available.Width.Fit && !known.Width.Valid {
 				width = n.text.fitContent(width, available.Width.Max)
+			} else if width > 0 {
+				width = Points(n.LayoutState().WrapWidth(float32(width), n.text.ratio))
 			}
 		case known.Width.Valid:
 			width = Points(known.Width.Value)
@@ -931,7 +933,9 @@ func (t *Tree) syncContent(n *node) bool {
 	}
 	switch {
 	case n.text != nil:
-		if b := contentBox(l); b != n.text.box {
+		b := contentBox(l)
+		t.syncWrap(n, b.Size.Width)
+		if b != n.text.box {
 			if n.text.attachments > 0 && b.Size.Width != n.text.box.Size.Width {
 				t.attachRefit = append(t.attachRefit, n)
 			}
