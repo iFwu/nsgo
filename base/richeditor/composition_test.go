@@ -695,6 +695,9 @@ func TestViewOnCompositionChange(t *testing.T) {
 						TestID:    "rich",
 						AutoFocus: true,
 						OnCompositionChange: func(c core.Composition) {
+							if ref.CompositionCommitted() {
+								t.Error("a reset or cleanup reported inserted text")
+							}
 							events = append(events, c)
 							if c.Composing && docOnStart == "" {
 								docOnStart = s.State().Doc.TextContent()
@@ -791,4 +794,133 @@ func TestViewOnCompositionChange(t *testing.T) {
 			t.Fatalf("unmount events = %+v, want [start, end]", events)
 		}
 	})
+}
+
+func TestRefCommitComposition(t *testing.T) {
+	var ref Ref
+	var ends, blurs int
+	var atEnd string
+	s := testFullSession(t, "ab\n")
+	app := nsgotest.Start(t, func(*core.Scope) core.Node {
+		return View{Ref: &ref, Editor: s, AutoFocus: true, Style: core.Style{Width: core.Pt(400), Height: core.Pt(120)},
+			OnBlur: func() { blurs++ },
+			OnCompositionChange: func(c core.Composition) {
+				if !c.Composing {
+					if !ref.CompositionCommitted() {
+						t.Error("raw letters were not reported as committed")
+					}
+					ends++
+					atEnd = s.Text()
+				}
+			}}
+	})
+	app.Post(func() {
+		st := s.State()
+		s.Dispatch(st.Tr().SetSelection(TextSelectionAt(st.Doc, 2, 2)))
+	})
+	app.Settle()
+	app.Compose("role:textbox", "ma")
+	app.Post(func() {
+		ref.CommitComposition()
+		if ends != 0 || s.Text() != "ab" {
+			t.Fatal("the request completed before the native edit")
+		}
+	})
+	app.Settle()
+	if ref.CompositionCommitted() || ends != 1 || atEnd != "amab" || blurs != 0 {
+		t.Fatalf("end notifications %d, final draft available %t, blurs %d", ends, atEnd == "amab", blurs)
+	}
+	app.Post(func() {
+		ref.CommitComposition()
+		new(Ref).CommitComposition()
+		var absent *Ref
+		absent.CommitComposition()
+	})
+	app.Settle()
+	if ends != 1 || blurs != 0 {
+		t.Fatal("idle commit changed composition or focus")
+	}
+	app.Type("role:textbox", "!")
+	wantCaret(t, s, "ama!b", 5)
+}
+
+func TestCompositionCommittedOnlyForNativeInsertion(t *testing.T) {
+	var ref Ref
+	var results []bool
+	s := testFullSession(t, "字")
+	app := nsgotest.Start(t, func(*core.Scope) core.Node {
+		return View{Editor: s, Ref: &ref, AutoFocus: true, Style: core.Style{Width: core.Pt(400), Height: core.Pt(120)},
+			OnChange: func(int) {
+				if ref.CompositionCommitted() {
+					t.Error("result visible before the end callback")
+				}
+			},
+			OnCompositionChange: func(c core.Composition) {
+				if !c.Composing {
+					results = append(results, ref.CompositionCommitted())
+				} else if ref.CompositionCommitted() {
+					t.Error("preedit reported a commit")
+				}
+			}}
+	})
+	id := app.Find("role:textbox").ID
+	var count uint32
+	change := func(text string) {
+		count++
+		app.Report(nsgotest.Event{ID: id, Kind: nsgotest.EventChangeText, Text: text, Count: count})
+	}
+	mark := func(text string, r core.TextRange) {
+		app.Report(nsgotest.Event{ID: id, Kind: nsgotest.EventCompositionChange, Text: text, CompositionReplacement: r})
+	}
+	end := func(want bool) {
+		t.Helper()
+		app.Report(nsgotest.Event{ID: id, Kind: nsgotest.EventCompositionChange, Finished: true})
+		if len(results) != 1 || results[0] != want || ref.CompositionCommitted() {
+			t.Fatalf("commit results %v, want [%t] only in the callback", results, want)
+		}
+		results = nil
+	}
+	for _, tc := range []struct {
+		text string
+		want bool
+	}{{"字", false}, {"词", true}, {"", false}} {
+		mark("ci", core.TextRange{End: 1})
+		change("ci")
+		change(tc.text)
+		end(tc.want)
+	}
+	mark("nihao", core.TextRange{})
+	change("nihao")
+	mark("hao", core.TextRange{})
+	change("你hao")
+	if len(results) != 0 {
+		t.Fatal("partial commit ended the composition")
+	}
+	change("你好")
+	end(true)
+	app.Post(func() { s.Run(SelectAll) })
+	app.Settle()
+	mark("ma", core.TextRange{})
+	if s.Text() != "" || len(results) != 0 {
+		t.Fatal("expected a provisional selection deletion")
+	}
+	end(false)
+
+	// The app can insert an inline object as user input before the
+	// platform answers a commit request.
+	mark("ma", core.TextRange{})
+	app.Post(func() {
+		ref.CommitComposition()
+		st := s.State()
+		mention := st.Schema.Nodes["mention"].Create(Attrs{"id": "1", "label": "A"}, nil, nil)
+		tr := st.Tr().Insert(SelectionAtEnd(st.Doc).From(), mention, st.Schema.Text(" "))
+		tr.SetSelection(SelectionAtEnd(tr.Doc))
+		tr.Origin = OriginInput
+		s.Dispatch(CloseHistory(tr))
+	})
+	app.Settle()
+	if len(results) != 1 || results[0] {
+		t.Fatal("an app insertion reported a native commit")
+	}
+	end(false)
 }

@@ -74,8 +74,8 @@ func (v *rv) sinkView() core.Node {
 			}
 			replacement := v.compReplacement
 			v.setComposition("", core.TextRange{}, false, nil)
-			v.flushSink(true, replacement)
-			v.notifyCompositionEnded()
+			inserted := v.flushSink(true, replacement)
+			v.notifyCompositionEnded(!c.Composing && inserted)
 		},
 		OnFocus: func() {
 			v.focused.Set(true)
@@ -87,7 +87,7 @@ func (v *rv) sinkView() core.Node {
 		OnBlur: func() {
 			v.focused.Set(false)
 			v.closeEditMenu()
-			v.notifyCompositionEnded()
+			v.notifyCompositionEnded(false)
 			v.clearSink()
 			if v.p.OnBlur != nil {
 				v.p.OnBlur()
@@ -207,13 +207,13 @@ func (v *rv) endCompositionForApp() {
 	// Record what the platform currently holds so syncSink replaces it with the new document's window even if v.typed already matched the new text.
 	v.typed = v.sink.GetUntracked()
 	v.sinkRef.CommitComposition()
-	v.notifyCompositionEnded()
+	v.notifyCompositionEnded(false)
 }
 
 func (v *rv) notifyCurrentComposition() {
 	text := v.composing.GetUntracked()
 	if text == "" {
-		v.notifyCompositionEnded()
+		v.notifyCompositionEnded(false)
 		return
 	}
 	v.compNotified = true
@@ -234,12 +234,14 @@ func (v *rv) notifyCurrentComposition() {
 	})
 }
 
-func (v *rv) notifyCompositionEnded() {
+func (v *rv) notifyCompositionEnded(committed bool) {
 	if !v.compNotified {
 		return
 	}
 	v.compNotified = false
 	if v.p.OnCompositionChange != nil {
+		v.compCommitted = committed
+		defer func() { v.compCommitted = false }()
 		v.p.OnCompositionChange(core.Composition{})
 	}
 }
@@ -309,20 +311,23 @@ func (v *rv) markedReplacement(r core.TextRange) compositionReplacement {
 
 // flushSink turns how the sink's text differs from what it held into
 // typing: the commit of a composition is one transaction, tagged for the
-// history. The change is the span between the texts' common start, which
-// goes no further than the caret was, and their common end.
+// history. It reports whether the edit inserted text into the document.
+// The change spans the texts' common start, capped at the old caret,
+// to their common end.
 // Avoid resetting the sink mid-stream: programmatic replacement on a focused
 // native input (e.g. UIKit inputDelegate textWillChange:/replaceRange:) aborts
 // active iOS/iPadOS voice dictation and drops predictive-text revision context.
 // The sink is set again only when the document stops matching it: the caret
 // moving to another textblock, or a change that leaves the block's text
 // other than the sink's.
-func (v *rv) flushSink(composed bool, replacement compositionReplacement) {
+func (v *rv) flushSink(composed bool, replacement compositionReplacement) bool {
+	doc := v.s.State().Doc
 	v.flushing, v.dirty = true, false
 	text, held := v.sink.GetUntracked(), v.typed
 	at, replaced := v.commitReplacement(replacement, held, text)
+	inserted := replaced && at > replacement.field.Start
 	if !replaced {
-		at = v.applySinkDiff(held, text, composed)
+		at, inserted = v.applySinkDiff(held, text, composed)
 	}
 	caret := core.TextRange{Start: at, End: at}
 	// A selection the editor sent says nothing of where the field is.
@@ -339,6 +344,7 @@ func (v *rv) flushSink(composed bool, replacement compositionReplacement) {
 	if !reported {
 		v.fieldSel, v.fieldSent = caret, false
 	}
+	return inserted && text != held && v.s.State().Doc != doc
 }
 
 // A diff can place a replacement in the wrong run of repeated characters.
@@ -427,7 +433,7 @@ func uniqueTextblockStart(doc, block *Node) (int, bool) {
 	return start, matches == 1
 }
 
-func (v *rv) applySinkDiff(held, text string, composed bool) int {
+func (v *rv) applySinkDiff(held, text string, composed bool) (int, bool) {
 	diff := editsink.Diff(held, text, v.sinkSel.Start)
 	start, end, removed, added := diff.Start, diff.End, diff.Removed, diff.Added
 	st := v.s.State()
@@ -463,14 +469,15 @@ func (v *rv) applySinkDiff(held, text string, composed bool) int {
 			v.s.Run(DeleteSelection)
 		}
 	}
-	if added != "" && v.s.Editable() {
+	inserted := added != "" && v.s.Editable()
+	if inserted {
 		var comp any
 		if composed {
 			comp = v.compID
 		}
 		v.s.TypeText(added, comp)
 	}
-	return diff.Caret
+	return diff.Caret, inserted
 }
 
 // beforeCaret is where removed, which the sink lost, starts in the document
