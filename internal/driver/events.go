@@ -624,7 +624,7 @@ type Event struct {
 	// SelectionFocus.
 	SelectionGeometry *SelectionGeometry
 
-	// Shown is the text a text field showed as the user edited it (EventChangeText) or moved its selection (EventSelectionChange), nil on a platform that does not say. It is not the app's value while one the app set is on its way.
+	// Shown is the text a text field showed as the user edited it (EventChangeText), moved its selection (EventSelectionChange) or started composing (EventCompositionChange), nil on a platform that does not say. It is not the app's value while one the app set is on its way.
 	Shown *string
 	// Repeat is whether EventKeyDown's key is a held key's auto-repeat.
 	Repeat bool
@@ -647,6 +647,9 @@ type Event struct {
 	// HasCompositionSelection is true.
 	CompositionSelection    TextRange
 	HasCompositionSelection bool
+	// CompositionReplacement is the nonempty UTF-16 range replaced at
+	// composition start in the field's original text, or zero if unspecified.
+	CompositionReplacement TextRange
 	// Insets are what system UI covers of a modal (EventModalSize).
 	Insets Edges
 	// Touches are EventTouch's fingers.

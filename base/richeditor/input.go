@@ -61,18 +61,21 @@ func (v *rv) sinkView() core.Node {
 		OnCaretDrag:       v.caretDragged,
 		OnCompositionChange: func(c core.Composition) {
 			v.resettingComposition = false
-			if v.p.OnCompositionChange != nil {
-				v.p.OnCompositionChange(c)
-			}
-			if c.Composing {
+			if c.Composing && c.Text != "" {
+				if v.composing.GetUntracked() == "" && c.Replacement != nil {
+					v.compReplacement = v.markedReplacement(*c.Replacement)
+				}
 				v.setComposition(c.Text, c.Selection, c.HasSelection, c.Clauses)
+				v.notifyCurrentComposition()
 				return
 			}
 			if v.composing.GetUntracked() == "" {
 				return
 			}
+			replacement := v.compReplacement
 			v.setComposition("", core.TextRange{}, false, nil)
-			v.flushSink(true)
+			v.flushSink(true, replacement)
+			v.notifyCompositionEnded()
 		},
 		OnFocus: func() {
 			v.focused.Set(true)
@@ -84,6 +87,7 @@ func (v *rv) sinkView() core.Node {
 		OnBlur: func() {
 			v.focused.Set(false)
 			v.closeEditMenu()
+			v.notifyCompositionEnded()
 			v.clearSink()
 			if v.p.OnBlur != nil {
 				v.p.OnBlur()
@@ -151,9 +155,11 @@ func (v *rv) setComposition(text string, sel core.TextRange, hasSel bool, clause
 	moves := text != v.composing.GetUntracked() || hasSel != v.compHasSel || sel != v.compSel
 	// Composing first: the sink keeps what the input method composes in
 	// through the selection deletion or the block a gap cursor opens.
+	replacement := v.compReplacement
 	v.composing.Set(text)
 	if text == "" {
 		v.compSel, v.compHasSel, v.compClauses = core.TextRange{}, false, nil
+		v.compReplacement = compositionReplacement{}
 	} else {
 		v.compSel = sel
 		v.compHasSel = hasSel
@@ -164,7 +170,11 @@ func (v *rv) setComposition(text string, sel core.TextRange, hasSel bool, clause
 		v.compID = nextCompositionID.Add(1)
 		v.prepareComposition()
 	}
-	if b := v.textblockAt(v.s.State().Selection.From()); b != nil {
+	at := v.s.State().Selection.From()
+	if replacement.to != 0 {
+		at = replacement.from
+	}
+	if b := v.textblockAt(at); b != nil {
 		v.buildText(b)
 	}
 	if moves {
@@ -192,10 +202,46 @@ func (v *rv) endCompositionForApp() {
 	v.resettingComposition = true
 	v.composing.Set("")
 	v.compSel, v.compHasSel, v.compClauses = core.TextRange{}, false, nil
+	v.compReplacement = compositionReplacement{}
 	v.compRev.Update(func(n int) int { return n + 1 })
 	// Record what the platform currently holds so syncSink replaces it with the new document's window even if v.typed already matched the new text.
 	v.typed = v.sink.GetUntracked()
 	v.sinkRef.CommitComposition()
+	v.notifyCompositionEnded()
+}
+
+func (v *rv) notifyCurrentComposition() {
+	text := v.composing.GetUntracked()
+	if text == "" {
+		v.notifyCompositionEnded()
+		return
+	}
+	v.compNotified = true
+	if v.p.OnCompositionChange == nil {
+		return
+	}
+	var replacement *core.TextRange
+	if r := v.compReplacement.field; r.End > r.Start {
+		replacement = &r
+	}
+	v.p.OnCompositionChange(core.Composition{
+		Replacement:  replacement,
+		Composing:    true,
+		Text:         text,
+		Selection:    v.compSel,
+		HasSelection: v.compHasSel,
+		Clauses:      slices.Clone(v.compClauses),
+	})
+}
+
+func (v *rv) notifyCompositionEnded() {
+	if !v.compNotified {
+		return
+	}
+	v.compNotified = false
+	if v.p.OnCompositionChange != nil {
+		v.p.OnCompositionChange(core.Composition{})
+	}
 }
 
 // sameCaretText reports whether the text around the caret in newDoc/newSel
@@ -233,8 +279,32 @@ func (v *rv) sinkChanged(text string) {
 	}
 	v.sink.Set(text)
 	if v.composing.GetUntracked() == "" {
-		v.flushSink(false)
+		v.flushSink(false, compositionReplacement{})
 	}
+}
+
+type compositionReplacement struct {
+	field    core.TextRange
+	from, to int
+}
+
+// A replacement belongs to the window the field held before it marked
+// text. Neither endpoint may divide a surrogate pair or an inline object.
+func (v *rv) markedReplacement(r core.TextRange) compositionReplacement {
+	if !v.held || v.s.State().Doc != v.sinkDoc || v.typed != v.sinkText {
+		return compositionReplacement{}
+	}
+	for _, at := range []int{r.Start, r.End} {
+		if utf16Len(v.typed[:byteAt(v.typed, at)]) != at || v.sinkAt(v.sinkPos(at, false)) != at {
+			return compositionReplacement{}
+		}
+	}
+	from, to := v.sinkPos(r.Start, false), v.sinkPos(r.End, true)
+	pos := v.s.State().Selection.FromPos()
+	if from < pos.Start(pos.Depth) || to > pos.End(pos.Depth) {
+		return compositionReplacement{}
+	}
+	return compositionReplacement{field: r, from: from, to: to}
 }
 
 // flushSink turns how the sink's text differs from what it held into
@@ -247,9 +317,117 @@ func (v *rv) sinkChanged(text string) {
 // The sink is set again only when the document stops matching it: the caret
 // moving to another textblock, or a change that leaves the block's text
 // other than the sink's.
-func (v *rv) flushSink(composed bool) {
+func (v *rv) flushSink(composed bool, replacement compositionReplacement) {
 	v.flushing, v.dirty = true, false
 	text, held := v.sink.GetUntracked(), v.typed
+	at, replaced := v.commitReplacement(replacement, held, text)
+	if !replaced {
+		at = v.applySinkDiff(held, text, composed)
+	}
+	caret := core.TextRange{Start: at, End: at}
+	// A selection the editor sent says nothing of where the field is.
+	reported := v.fieldSel == caret && !v.fieldSent
+	v.typed, v.sinkSel = text, caret
+	v.edits++
+	v.flushing = false
+	if v.dirty || composed {
+		v.syncSink()
+	}
+	// Typing over a selection replaces the empty sink with a window of the
+	// document. Unless the field already reported the edit's caret (e.g.
+	// during composition), its next report may still be in the old text.
+	if !reported {
+		v.fieldSel, v.fieldSent = caret, false
+	}
+}
+
+// A diff can place a replacement in the wrong run of repeated characters.
+// Use the original span when the rest of the field is still intact.
+func (v *rv) commitReplacement(replacement compositionReplacement, held, text string) (int, bool) {
+	r, from, to := replacement.field, replacement.from, replacement.to
+	if to == 0 || !v.s.Editable() {
+		return 0, false
+	}
+	start, end := byteAt(held, r.Start), byteAt(held, r.End)
+	stop := len(text) - (len(held) - end)
+	if stop < start || text[:start] != held[:start] || text[stop:] != held[end:] {
+		return 0, false
+	}
+	added := text[start:stop]
+	st := v.s.State()
+	if text == held {
+		if !st.Selection.Empty() || st.Selection.Head() != to {
+			v.s.Dispatch(st.Tr().SetSelection(TextSelectionAt(st.Doc, to, to)))
+		}
+	} else {
+		tr := CloseHistory(st.Tr().SetSelection(TextSelectionAt(st.Doc, from, to)))
+		tr.InsertText(added, -1, -1).SetMeta(compositionID, v.compID)
+		tr.Origin = OriginInput
+		v.s.Dispatch(tr.ScrollIntoView())
+	}
+	return r.Start + utf16Len(added), true
+}
+
+func (v *rv) compositionRange() (int, int) {
+	if r := v.compReplacement; r.to != 0 {
+		return r.from, r.to
+	}
+	head := v.s.State().Selection.From()
+	return head, head
+}
+
+// Only document edits move an explicit replacement. The selection can
+// move independently while the native field still holds marked text.
+func (v *rv) mapComposition(st *State, trs []*Transaction) bool {
+	r := &v.compReplacement
+	if r.to == 0 {
+		return sameCaretText(v.lastDoc, v.lastSel, st.Doc, st.Selection)
+	}
+	old := v.lastDoc.Resolve(r.from)
+	from, to := r.from, r.to
+	if len(trs) == 0 {
+		// A paste can share one paragraph across cells. Editing the
+		// original may leave just the other cell in the new document.
+		if _, ok := uniqueTextblockStart(v.lastDoc, old.Parent()); !ok {
+			return false
+		}
+		start, ok := uniqueTextblockStart(st.Doc, old.Parent())
+		if !ok {
+			return false
+		}
+		from = start + old.ParentOffset
+		to = from + (r.to - r.from)
+	} else {
+		for _, tr := range trs {
+			a, b := tr.Mapping.MapResult(from, 1), tr.Mapping.MapResult(to, -1)
+			if a.Deleted() || b.Deleted() {
+				return false
+			}
+			from, to = a.Pos, b.Pos
+		}
+		next := st.Doc.Resolve(from)
+		if to-from != r.to-r.from || to > next.End(next.Depth) ||
+			!sameCaretText(v.lastDoc, NewTextSelection(old, nil), st.Doc, NewTextSelection(next, nil)) {
+			return false
+		}
+	}
+	r.from, r.to = from, to
+	return true
+}
+
+func uniqueTextblockStart(doc, block *Node) (int, bool) {
+	var start, matches int
+	doc.Descendants(func(n *Node, pos int, _ *Node, _ int) bool {
+		if n == block {
+			start = pos + 1
+			matches++
+		}
+		return !n.IsTextblock()
+	})
+	return start, matches == 1
+}
+
+func (v *rv) applySinkDiff(held, text string, composed bool) int {
 	diff := editsink.Diff(held, text, v.sinkSel.Start)
 	start, end, removed, added := diff.Start, diff.End, diff.Removed, diff.Added
 	st := v.s.State()
@@ -292,21 +470,7 @@ func (v *rv) flushSink(composed bool) {
 		}
 		v.s.TypeText(added, comp)
 	}
-	caret := core.TextRange{Start: diff.Caret, End: diff.Caret}
-	// A selection the editor sent says nothing of where the field is.
-	reported := v.fieldSel == caret && !v.fieldSent
-	v.typed, v.sinkSel = text, caret
-	v.edits++
-	v.flushing = false
-	if v.dirty || composed {
-		v.syncSink()
-	}
-	// Typing over a selection replaces the empty sink with a window of the
-	// document. Unless the field already reported the edit's caret (e.g.
-	// during composition), its next report may still be in the old text.
-	if !reported {
-		v.fieldSel, v.fieldSent = caret, false
-	}
+	return diff.Caret
 }
 
 // beforeCaret is where removed, which the sink lost, starts in the document

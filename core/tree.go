@@ -1697,6 +1697,7 @@ type inputNode struct {
 	reported        Size // the content size last reported
 	reportedOK      bool
 	composing       bool // an input method composition is active
+	staleRange      bool
 	composedSize    bool // reported was measured while composing
 	// continueLists is Input's, and at the selection as far as the engine knows.
 	continueLists bool
@@ -4881,6 +4882,14 @@ func (t *Tree) Dispatch(ev driver.Event) {
 				Selection:    ev.CompositionSelection,
 				HasSelection: ev.HasCompositionSelection,
 				Clauses:      ev.Clauses,
+			}
+			// A field may start composing before a value sent to it arrives.
+			// Its range then belongs to a different text for the whole session.
+			if !wasComposing || ev.Finished {
+				in.staleRange = ev.Shown != nil && *ev.Shown != in.value
+			}
+			if r := ev.CompositionReplacement; !ev.Finished && !in.staleRange && r.Start >= 0 && r.End > r.Start {
+				c.Replacement = &r
 			}
 			if ev.Finished {
 				c.Text, c.Selection, c.HasSelection, c.Clauses = "", TextRange{}, false, nil
