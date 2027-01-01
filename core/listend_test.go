@@ -97,6 +97,55 @@ func TestListPositionRestores(t *testing.T) {
 	}
 }
 
+func TestListPositionRestoresInsideTallRow(t *testing.T) {
+	for _, tc := range []struct{ viewport, offset core.Points }{{751, 940}, {1141, 1310}} {
+		t.Run(fmt.Sprintf("%v/%v", tc.viewport, tc.offset), func(t *testing.T) {
+			newList := func(n int) (*nsgotest.App, *core.Signal[int], *core.Ref) {
+				var count *core.Signal[int]
+				ref := new(core.Ref)
+				app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+					count = core.NewSignal(cx, n)
+					return core.List{Ref: ref, TestID: "list", Style: core.Style{FlexGrow: 1},
+						Count: count.Get, Key: func(i int) any { return i }, EstimatedSize: 80,
+						Row: rows(func(i int) core.Points {
+							if i == 20 {
+								return 3200
+							}
+							return 80
+						})}
+				}, nsgotest.Size(200, tc.viewport))
+				return app, count, ref
+			}
+			app, _, ref := newList(40)
+			ref.ScrollToIndex(20, false)
+			app.Settle()
+			app.Scroll("id:list", tc.offset)
+			p, ok := ref.ListPosition()
+			if !ok || p.Index != 20 || p.Offset != tc.offset {
+				t.Fatalf("saved %+v, want row 20 at %v", p, tc.offset)
+			}
+
+			// Restore as the rows arrive, before any of them have been measured.
+			again, count, ref2 := newList(0)
+			again.Post(func() {
+				count.Set(40)
+				ref2.ScrollToIndexAt(p.Index, 0, -p.Offset, false)
+			})
+			again.Settle()
+			if got, ok := ref2.ListPosition(); !ok || got != p {
+				t.Fatalf("restored to %+v, want %+v", got, p)
+			}
+			if top := onScreen(t, again, again.Find("id:list"), p.Index); top != -p.Offset {
+				t.Errorf("restored row starts at %v, want %v", top, -p.Offset)
+			}
+			again.Scroll("id:list", -200)
+			if got, _ := ref2.ListPosition(); got.Index != p.Index || got.Offset != p.Offset-200 {
+				t.Errorf("after dragging back 200 points from %+v, got %+v", p, got)
+			}
+		})
+	}
+}
+
 // An end-aligned list keeps at its end as rows go, and follows it again
 // once scrolled back there.
 func TestListAlignedToItsEndShrinksAndFollowsAgain(t *testing.T) {

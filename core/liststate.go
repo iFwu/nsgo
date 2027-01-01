@@ -1087,7 +1087,23 @@ func (s *listState) movedTo(at Points, settled bool, now time.Time) {
 	}
 }
 
-// followPin is how a pinned list follows its target after measurements: by is a scroll to add to the anchoring one, to an animated scroll's new target, which replaces the anchoring scroll. The pin ends once the list is there and every item in the viewport is measured.
+// A saved offset can put the estimated viewport beyond the target row,
+// even past the overscan. Measure the whole row, as any column can be
+// the tallest, without binding the rows in between.
+func (s *listState) pendingPinRow() (first, end int) {
+	p := s.pin
+	if p == nil || p.end || p.animating || s.count == 0 || s.viewport <= 0 {
+		return 0, 0
+	}
+	first = s.rowOf(min(p.index, s.count-1)) * s.columns
+	end = min(first+s.columns, s.count)
+	if !slices.ContainsFunc(s.sizes[first:end], isNaN) {
+		return 0, 0
+	}
+	return first, end
+}
+
+// followPin is how a pinned list follows its target after measurements: by is a scroll to add to the anchoring one, to an animated scroll's new target, which replaces the anchoring scroll. The pin ends once the list is there and the target row and viewport are measured.
 //
 // An animated scroll is sent its target again whenever the list anchors, even when the target is where it was: the platform eases to an absolute offset, and a scroll by on the way lands only where the platform carries the ease along with it. Sent as a new target, the anchoring is in the offset the ease ends at on every platform (#2719).
 func (s *listState) followPin(anchored Points) (by Points, to Points, retarget bool) {
@@ -1108,7 +1124,7 @@ func (s *listState) followPin(anchored Points) (by Points, to Points, retarget b
 		s.jump(target)
 	}
 	p.at = target
-	if s.viewportMeasured() {
+	if first, end := s.pendingPinRow(); first == end && s.viewportMeasured() {
 		s.pin = nil
 	}
 	return d, 0, false
@@ -1116,7 +1132,13 @@ func (s *listState) followPin(anchored Points) (by Points, to Points, retarget b
 
 func (s *listState) viewportMeasured() bool {
 	start := s.naturalOffset()
-	first, last, ok := s.itemsIn(start, start+s.viewport)
+	end := start + s.viewport
+	// An inverted list that keeps its distance from the end lets the
+	// rows before the viewport move the target as the overscan fills.
+	if s.pin != nil && !s.pin.end && !s.keepsVisibleRows() {
+		start -= s.overscan()
+	}
+	first, last, ok := s.itemsIn(start, end)
 	if !ok {
 		return true
 	}

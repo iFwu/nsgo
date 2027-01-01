@@ -165,6 +165,81 @@ func TestListAnimatedPinReachesAFarRow(t *testing.T) {
 	}
 }
 
+func pinRows(tall int, height, other Points) func(*Scope, ListRow) Node {
+	return func(_ *Scope, r ListRow) Node {
+		return View{StyleFunc: func() Style {
+			if r.Index() == tall {
+				return Style{Height: Pt(height)}
+			}
+			return Style{Height: Pt(other)}
+		}}
+	}
+}
+
+func TestListPinMeasuresTheWholeRowWithoutBindingTheGap(t *testing.T) {
+	const target, offset = 2000, 80000
+	const y = target/2*80 + offset
+	for _, animated := range []bool{false, true} {
+		var ref Ref
+		h := newHost(t, Size{Width: 400, Height: 400}, func(cx *Scope) Node {
+			return List{Ref: &ref, Style: Style{FlexGrow: 1}, NumColumns: 2,
+				Count: func() int { return 10000 }, EstimatedSize: 80, Row: pinRows(target+1, 100000, 80)}
+		})
+		h.commit()
+		h.paced()
+		before := h.tree.WorkCounts()
+		ref.ScrollToIndexAt(target, 0, -offset, animated)
+		cmds := listScrollItems(h.commit(), ref.n.id)
+		if len(cmds) != 1 || cmds[0].Kind != driver.ItemScrollTo || cmds[0].Point.Y != y {
+			t.Fatalf("scrolls sent for one jump: %+v", cmds)
+		}
+		if animated {
+			// Just before landing, the estimated viewport can be fully
+			// measured while neither cell of the target row is bound.
+			for _, at := range []Points{y - 3, y} {
+				h.tree.Dispatch(driver.Event{Kind: driver.EventScroll, ID: ref.n.id, Point: Point{Y: at}, Count: ref.n.scroll.Issued()})
+				h.commit()
+				h.paced()
+			}
+		}
+		if p, ok := ref.ListPosition(); !ok || p.Index != target || p.Offset != offset {
+			t.Errorf("animated=%v: restored to %+v, want item %d at %d", animated, p, target, offset)
+		}
+		// The two animation steps span three viewports including overscan,
+		// with a partial row at each edge, plus the distant target row.
+		if n := h.tree.WorkCounts().Since(before).ListBinds; n > (5*3+2+1)*2 {
+			t.Errorf("animated=%v: bound %d cells jumping into one row", animated, n)
+		}
+	}
+}
+
+func TestInvertedListPinHoldsThroughPacingUnlessDragged(t *testing.T) {
+	for _, drag := range []bool{false, true} {
+		var ref Ref
+		h := newHost(t, Size{Width: 320, Height: 400}, func(cx *Scope) Node {
+			return List{Ref: &ref, Inverted: true, Style: Style{FlexGrow: 1},
+				Count: func() int { return 100 }, EstimatedSize: 80, Row: pinRows(50, 3200, 90)}
+		})
+		h.commit()
+		h.paced()
+		ref.ScrollToIndexAt(50, 0, -100, false)
+		h.commit()
+		want := Points(100)
+		if drag {
+			at := ref.n.scroll.Offset
+			h.tree.Dispatch(driver.Event{Kind: driver.EventScrollDragStart, ID: ref.n.id, Point: at, Count: ref.n.scroll.Issued()})
+			at.Y -= 800
+			h.tree.Dispatch(driver.Event{Kind: driver.EventScroll, ID: ref.n.id, Point: at, Count: ref.n.scroll.Issued()})
+			want += 800
+			h.commit()
+		}
+		h.paced()
+		if p, ok := ref.ListPosition(); !ok || p.Index != 50 || p.Offset != want {
+			t.Errorf("drag=%v: got %+v, want item 50 at %v", drag, p, want)
+		}
+	}
+}
+
 // Rapid animated ScrollToIndexAt commands while the platform is still easing
 // through earlier offsets must not advance scrollTracker.offset ahead of the
 // platform and recycle trailing rows that are still visible in the viewport (#2792).

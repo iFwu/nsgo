@@ -971,6 +971,7 @@ func (t *Tree) updateList(v *node) bool {
 	// The window, then cells freed outside it and bound inside it.
 	count := st.count
 	first, last, ok, stickies := st.window()
+	pinFirst, pinEnd := st.pendingPinRow()
 	held := t.heldRows(ln, count)
 	keepFirst, keepLast, keepRows := first, last, ok
 	if ln.spec.RetainNearbyRows && st.viewport > 0 {
@@ -980,7 +981,8 @@ func (t *Tree) updateList(v *node) bool {
 	spares := len(ln.free)
 	retained := 0
 	for i, c := range ln.byIndex {
-		keep := keepRows && i >= keepFirst && i <= keepLast || slices.Contains(stickies, i) || slices.Contains(held, i)
+		keep := keepRows && i >= keepFirst && i <= keepLast || i >= pinFirst && i < pinEnd ||
+			slices.Contains(stickies, i) || slices.Contains(held, i)
 		if !keep || (ln.spec.RowType != nil && i < count && ln.rowType(i) != c.rowType) {
 			delete(ln.byIndex, i)
 			ln.spare(c)
@@ -993,7 +995,7 @@ func (t *Tree) updateList(v *node) bool {
 	// placement. RowType can change independently of Count and Key.
 	sameLayout := !v.dirty && !v.dirtyKids && len(ln.measured) == 0 && hasExtra == [3]bool{} && !ln.spec.FitCross
 	sameRows := ok && len(ln.byIndex)-retained == last-first+1 && len(ln.free) == spares &&
-		len(held) == 0 && len(st.sticky) == 0 && len(ln.waiting) == 0
+		pinFirst == pinEnd && len(held) == 0 && len(st.sticky) == 0 && len(ln.waiting) == 0
 	contentSize := Size{Width: cross, Height: st.contentLen()}
 	if ln.spec.Horizontal {
 		contentSize = Size{Width: st.contentLen(), Height: cross}
@@ -1027,10 +1029,13 @@ func (t *Tree) updateList(v *node) bool {
 		ln.byIndex[i] = c
 		t.work.ListBinds++
 	}
-	// What shows binds now: the viewport, just ahead of it and the sticky
-	// rows. The rest of the window waits, and binds nearest the leading
+	// The target row, the viewport, just ahead of it and the sticky rows
+	// bind now. The rest of the window waits, and binds nearest the leading
 	// edge first as the commit's pace allows, then on the next frames.
 	ln.waiting = ln.waiting[:0]
+	for i := pinFirst; i < pinEnd; i++ {
+		bind(i)
+	}
 	if ok {
 		start, end := st.urgentSpan()
 		for i := first; i <= last; i++ {
